@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -36,15 +37,19 @@ type TokenProfile struct {
 
 // CustomClaims define qué info viajará en el token
 type CustomClaims struct {
-	Username     string   `json:"username"`
-	Email        string   `json:"email,omitempty"`
-	Name         string   `json:"name,omitempty"`
-	Picture      string   `json:"picture,omitempty"`
-	AppID        string   `json:"app_id"`
-	Roles        []string `json:"roles"`
-	MfaVerified  bool     `json:"mfa_verified"`
-	TokenType    string   `json:"token_type"`
-	AuthzVersion uint     `json:"authz_version"` // User authorization version for immediate revocation
+	Username      string   `json:"username"`
+	Email         string   `json:"email,omitempty"`
+	EmailVerified *bool    `json:"email_verified,omitempty"`
+	Name          string   `json:"name,omitempty"`
+	Picture       string   `json:"picture,omitempty"`
+	AppID         string   `json:"app_id"`
+	Roles         []string `json:"roles"`
+	MfaVerified   bool     `json:"mfa_verified"`
+	TokenType     string   `json:"token_type"`
+	GrantType     string   `json:"grant_type,omitempty"`
+	Nonce         string   `json:"nonce,omitempty"`
+	AtHash        string   `json:"at_hash,omitempty"`
+	AuthzVersion  uint     `json:"authz_version"` // User authorization version for immediate revocation
 	jwt.RegisteredClaims
 }
 
@@ -191,6 +196,105 @@ func (m *JWTManager) GenerateTokenWithProfile(userID uint, username string, appI
 	return token.SignedString(privKey)
 }
 
+// GenerateSSOSessionToken emite un JWT exclusivo para la sesión central SSO (cookie peak_session).
+// Su TokenType es "sso_session" para aislar criptográficamente las sesiones SSO de los access tokens
+// consumidos por AuthMiddleware y APIs protegidas.
+func (m *JWTManager) GenerateSSOSessionToken(userID uint, username string, duration time.Duration, mfaVerified bool, authzVersion uint) (string, error) {
+	claims := CustomClaims{
+		Username:     username,
+		AppID:        util.AppIdPeakAuth,
+		Roles:        []string{"SSO_SESSION"},
+		MfaVerified:  mfaVerified,
+		TokenType:    "sso_session",
+		AuthzVersion: authzVersion,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   fmt.Sprintf("%d", userID),
+			Issuer:    tokenIssuer(),
+			Audience:  jwt.ClaimStrings{util.AppIdPeakAuth},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(duration)),
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			NotBefore: jwt.NewNumericDate(time.Now().Add(-45 * time.Second)),
+		},
+	}
+
+	m.mu.RLock()
+	activeKid := m.activeKid
+	privKey := m.privateKey
+	m.mu.RUnlock()
+
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	token.Header["kid"] = activeKid
+	return token.SignedString(privKey)
+}
+
+// VerifySSOSessionToken valida que el token sea una sesión SSO legítima de Peak Auth
+// (audiencia peak-auth y TokenType estrictamente "sso_session").
+func (m *JWTManager) VerifySSOSessionToken(tokenString string) (*CustomClaims, error) {
+	claims, err := m.verify(tokenString, util.AppIdPeakAuth)
+	if err != nil {
+		return nil, err
+	}
+	if claims.TokenType != "sso_session" {
+		return nil, fmt.Errorf("el token no corresponde a una sesión SSO válida")
+	}
+	return claims, nil
+}
+
+// GenerateIDToken emite un ID Token compatible con OpenID Connect Core 1.0 (§3.1.3.3)
+// firmado con RS256, incluyendo at_hash (mitad izquierda de SHA-256 del access_token) y nonce opcional.
+// Su TokenType es "id_token" para impedir que sea reutilizado como access_token o sso_session.
+func (m *JWTManager) GenerateIDToken(userID uint, username string, clientID string, duration time.Duration, profile *TokenProfile, nonce string, accessToken string, mfaVerified bool, authzVersion uint) (string, error) {
+	email := username
+	name := ""
+	picture := ""
+	if profile != nil {
+		if profile.Email != "" {
+			email = profile.Email
+		}
+		name = profile.Name
+		picture = profile.Picture
+	}
+
+	atHash := ""
+	if accessToken != "" {
+		sum := sha256.Sum256([]byte(accessToken))
+		atHash = base64.RawURLEncoding.EncodeToString(sum[:16])
+	}
+
+	emailVerified := true
+	claims := CustomClaims{
+		Username:      username,
+		Email:         email,
+		EmailVerified: &emailVerified,
+		Name:          name,
+		Picture:       picture,
+		AppID:         clientID,
+		Roles:         []string{},
+		MfaVerified:   mfaVerified,
+		TokenType:     "id_token",
+		Nonce:         nonce,
+		AtHash:        atHash,
+		AuthzVersion:  authzVersion,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   fmt.Sprintf("%d", userID),
+			Issuer:    tokenIssuer(),
+			Audience:  jwt.ClaimStrings{clientID},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(duration)),
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			NotBefore: jwt.NewNumericDate(time.Now().Add(-45 * time.Second)),
+		},
+	}
+
+	m.mu.RLock()
+	activeKid := m.activeKid
+	privKey := m.privateKey
+	m.mu.RUnlock()
+
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	token.Header["kid"] = activeKid
+	return token.SignedString(privKey)
+}
+
 // GenerateClientCredentialsToken crea un nuevo access token JWT asimétrico (RS256)
 // para autenticación Machine-to-Machine (RFC 6749).
 // El Subject es el client_id, el Issuer es peak-auth, y la Audiencia es client_id.
@@ -201,6 +305,7 @@ func (m *JWTManager) GenerateClientCredentialsToken(clientID string, scopes []st
 		Roles:       scopes,
 		MfaVerified: true,
 		TokenType:   "access",
+		GrantType:   "client_credentials",
 	}
 
 	registeredClaims := jwt.RegisteredClaims{

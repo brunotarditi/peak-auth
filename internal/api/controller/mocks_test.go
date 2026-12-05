@@ -155,6 +155,7 @@ type mockAppAdminService struct {
 	service.ApplicationService
 	createAppFn      func(name, description, redirectURL string, isActive bool, ownerID ...uint) (model.Application, string, error)
 	updateAppFn      func(appID string, description, redirectURL string, isActive bool) error
+	getAppDetailsFn  func(appID string) (model.Application, error)
 	validateUniqueFn func(name string) error
 	transferFn       func(appID string, currentUserID, newOwnerID uint) error
 }
@@ -188,6 +189,9 @@ func (m *mockAppAdminService) UpdateApp(appID string, description, redirectURL s
 }
 
 func (m *mockAppAdminService) GetAppDetails(appID string) (model.Application, error) {
+	if m.getAppDetailsFn != nil {
+		return m.getAppDetailsFn(appID)
+	}
 	return model.Application{ID: 1, AppID: appID, Name: "Test App", IsActive: true}, nil
 }
 

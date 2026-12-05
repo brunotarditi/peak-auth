@@ -13,6 +13,53 @@ function escapeHtml(str) {
         .replace(/'/g, '&#039;');
 }
 
+/**
+ * Obtiene el token CSRF desde la cookie csrf_token o el atributo data-csrf-token.
+ * @returns {string}
+ */
+function getCsrfToken() {
+    if (typeof document !== 'undefined' && document.cookie) {
+        const match = document.cookie.split('; ').find(row => row.startsWith('csrf_token='));
+        if (match) {
+            return decodeURIComponent(match.substring('csrf_token='.length));
+        }
+    }
+    const rootWithToken = typeof document !== 'undefined' ? document.querySelector('[data-csrf-token]') : null;
+    return rootWithToken ? (rootWithToken.dataset.csrfToken || '') : '';
+}
+
+// Adjunta automáticamente X-CSRF-Token en peticiones fetch mutadoras same-origin.
+if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = function (input, init = {}) {
+        const method = ((init && init.method) || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+            let isSameOrigin = true;
+            try {
+                const rawUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                if (rawUrl) {
+                    const resolved = new URL(rawUrl, window.location.origin);
+                    isSameOrigin = resolved.origin === window.location.origin;
+                }
+            } catch (_) {
+                isSameOrigin = false;
+            }
+
+            if (isSameOrigin) {
+                const token = getCsrfToken();
+                if (token) {
+                    const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
+                    if (!headers.has('X-CSRF-Token')) {
+                        headers.set('X-CSRF-Token', token);
+                    }
+                    init = Object.assign({}, init, { headers });
+                }
+            }
+        }
+        return originalFetch(input, init);
+    };
+}
+
 document.addEventListener('click', (event) => {
     if (!(event.target instanceof Element)) return;
     const trigger = event.target.closest('[data-action]');

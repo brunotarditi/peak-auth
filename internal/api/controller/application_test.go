@@ -8,8 +8,47 @@ import (
 	"strings"
 	"testing"
 
+	"peak-auth/internal/store/model"
+
 	"github.com/gin-gonic/gin"
 )
+
+func TestGetEditApp_PopulatesSavedRedirectURL(t *testing.T) {
+	const redirectURL = "https://client.example.com/oauth/callback"
+	appSvc := &mockAppAdminService{
+		getAppDetailsFn: func(appID string) (model.Application, error) {
+			return model.Application{
+				AppID:       appID,
+				Name:        "Client app",
+				Description: "OAuth client",
+				RedirectURL: redirectURL,
+				IsActive:    true,
+			}, nil
+		},
+	}
+	ctrl := &ApplicationController{AppService: appSvc}
+
+	tmpl := template.Must(template.New("app_new.html").Parse(
+		`<input name="redirect_uri" value="{{.RedirectURLValue}}"><textarea name="description">{{.DescriptionValue}}</textarea>`,
+	))
+	r := gin.New()
+	r.SetHTMLTemplate(tmpl)
+	r.GET("/admin/apps/:id/edit", ctrl.GetEditApp)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/admin/apps/client-app/edit", nil)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `value="`+redirectURL+`"`) {
+		t.Errorf("expected saved redirect URL in edit form, got: %s", w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "OAuth client") {
+		t.Errorf("expected saved description in edit form, got: %s", w.Body.String())
+	}
+}
 
 func TestPostFormApp_Validation(t *testing.T) {
 	tmpl := template.Must(template.New("app_new.html").Parse("<html>app_new:error={{.Error}}|redirect_err={{.RedirectError}}|name={{.NameValue}}|desc={{.DescriptionValue}}</html>"))
@@ -327,4 +366,3 @@ func TestPostTransferOwnership(t *testing.T) {
 		}
 	})
 }
-

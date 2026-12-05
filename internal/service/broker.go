@@ -108,6 +108,9 @@ func (s *brokerService) GetAuthURL(provider string, relay broker.RelayState) (st
 	if err := ValidateRedirectURISecurity(relay.RedirectURI); err != nil {
 		return "", fmt.Errorf("redirect_uri inválida: %w", err)
 	}
+	if app.RedirectURL != relay.RedirectURI {
+		return "", errors.New("redirect_uri no coincide con la registrada para esta aplicación")
+	}
 
 	relay.Provider = provider
 	signedState, err := broker.GenerateRelayState(relay, s.stateSecret)
@@ -363,6 +366,7 @@ func (s *brokerService) resolveOrCreateUser(profile *broker.BrokerProfile, app *
 
 	if s.txManager != nil {
 		err = s.txManager.WithinTransaction(func(tx repo.TxRepository) error {
+			_ = repo.SetTransactionActor(tx, fmt.Sprintf("broker:%s:%s", profile.Provider, profile.Email))
 			if err := tx.Users().CreateWithProfile(&newUser, &userProfile); err != nil {
 				return fmt.Errorf("error creando usuario federado: %w", err)
 			}

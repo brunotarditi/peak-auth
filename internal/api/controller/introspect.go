@@ -47,14 +47,51 @@ func (ctrl *IntrospectController) Introspect(c *gin.Context) {
 		return
 	}
 	authenticatedApp, ok := appValue.(model.Application)
-	if !ok || claims.AppID == "" || claims.AppID != authenticatedApp.AppID {
+	if !ok || !authenticatedApp.IsActive || claims.AppID == "" || claims.AppID != authenticatedApp.AppID {
 		c.JSON(http.StatusOK, response.IntrospectResponse{Active: false})
 		return
 	}
 
-	// Extraer userID del subject
-	userID, err := strconv.ParseUint(claims.Subject, 10, 32)
-	if err != nil {
+	// Rechazar tokens que no sean access tokens finales (ej. mfa_pending o sso_session)
+	if claims.TokenType != "access" {
+		c.JSON(http.StatusOK, response.IntrospectResponse{Active: false})
+		return
+	}
+
+	// Soporte para tokens M2M (RFC 6749 §4.4 client_credentials) cuyo sub es el client_id de la aplicación
+	userID, parseErr := strconv.ParseUint(claims.Subject, 10, 32)
+	if claims.GrantType == "client_credentials" || (parseErr != nil && claims.Subject == authenticatedApp.AppID) {
+		if claims.Subject != authenticatedApp.AppID {
+			c.JSON(http.StatusOK, response.IntrospectResponse{Active: false})
+			return
+		}
+		resp := response.IntrospectResponse{
+			Active:      true,
+			Sub:         claims.Subject,
+			Username:    claims.Username,
+			Aud:         claims.AppID,
+			ClientID:    claims.AppID,
+			TokenType:   claims.TokenType,
+			MfaVerified: claims.MfaVerified,
+			Roles:       claims.Roles,
+		}
+		if claims.Issuer != "" {
+			resp.Iss = claims.Issuer
+		}
+		if claims.ExpiresAt != nil {
+			resp.Exp = claims.ExpiresAt.Unix()
+		}
+		if claims.IssuedAt != nil {
+			resp.Iat = claims.IssuedAt.Unix()
+		}
+		if len(claims.Roles) > 0 {
+			resp.Scope = strings.Join(claims.Roles, " ")
+		}
+		c.JSON(http.StatusOK, resp)
+		return
+	}
+
+	if parseErr != nil {
 		c.JSON(http.StatusOK, response.IntrospectResponse{Active: false})
 		return
 	}

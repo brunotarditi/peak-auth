@@ -87,6 +87,7 @@ jobs:
     permissions: {}
     steps:
       - name: Connect WireGuard and trigger remote deploy
+        if: env.DEPLOY_HOST != ''
         env:
           WG_PRIVATE_KEY: ${{ secrets.WG_PRIVATE_KEY }}
           WG_ADDRESS: ${{ secrets.WG_ADDRESS }}

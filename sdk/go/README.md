@@ -1,6 +1,6 @@
 # Peak Auth Go SDK
 
-SDK oficial y liviano de **Peak Auth** para Go. Permite validar tokens JWT asimétricos (RSA-256) de forma offline utilizando el endpoint JWKS automático con cache en memoria, e incluye middlewares listos para usar en **Gin** y **`net/http`**.
+SDK oficial y liviano de **Peak Auth** para Go. Permite validar tokens JWT asimétricos (RS256) de forma offline utilizando el endpoint JWKS automático con cache en memoria, e incluye middlewares listos para usar en **Gin** y **`net/http`**.
 
 ---
 

@@ -60,7 +60,7 @@ func (s *R2StorageService) Upload(ctx context.Context, r io.Reader, originalFile
 		return "", err
 	}
 
-	key := fmt.Sprintf("%s/%s", folder, upload.Filename)
+	key := fmt.Sprintf("%s/%s", upload.Folder, upload.Filename)
 
 	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:       aws.String(s.bucket),

@@ -8,6 +8,7 @@ import (
 	"peak-auth/internal/service"
 	"peak-auth/internal/storage"
 	"peak-auth/internal/util"
+	"peak-auth/internal/webhook"
 	"strconv"
 	"strings"
 	"time"
@@ -153,6 +154,12 @@ func (ctrl *UserController) RevokeUserAccess(c *gin.Context) {
 	}
 
 	audit.Event(c, "user.revoke", fmt.Sprintf("app=%s user=%d", app.AppID, userID))
+	actorEmailVal, _ := c.Get("user_email")
+	actorStr, _ := actorEmailVal.(string)
+	webhook.Emit(webhook.EventUserRevoked, actorStr, map[string]interface{}{
+		"user_id": userID,
+		"app_id":  app.AppID,
+	})
 
 	c.JSON(http.StatusOK, gin.H{"message": "Acceso revocado"})
 }
@@ -623,7 +630,7 @@ func (ctrl *UserController) PostUploadAvatar(c *gin.Context) {
 		return
 	}
 
-	avatarURL, err := ctrl.StorageService.Upload(c.Request.Context(), file, header.Filename, storage.FolderAvatars)
+	avatarURL, err := ctrl.StorageService.Upload(c.Request.Context(), file, header.Filename, storage.ScopedFolder(storage.FolderAvatars, fmt.Sprint(userID)))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

@@ -199,7 +199,7 @@ func (c *BrokerController) setSSOSessionCookie(ctx *gin.Context, userID uint, us
 		}
 	}
 
-	ssoJWT, err := c.TokenManager.GenerateToken(userID, username, util.AppIdPeakAuth, []string{"SSO_SESSION"}, duration, mfaVerified, authzVersion)
+	ssoJWT, err := c.TokenManager.GenerateSSOSessionToken(userID, username, duration, mfaVerified, authzVersion)
 	if err != nil {
 		return fmt.Errorf("no se pudo generar la sesión SSO: %w", err)
 	}

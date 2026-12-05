@@ -843,6 +843,7 @@ func (s *userService) SendResetEmail(user *model.User, appID uint) error {
 
 	// Perform eligibility check and reset creation atomically within a transaction
 	if err := s.txManager.WithinTransaction(func(tx repo.TxRepository) error {
+		_ = repo.SetTransactionActor(tx, user.Email)
 		// Acquire a row-level lock on the user to serialize concurrent reset requests for this user.
 		// This prevents race conditions where multiple concurrent requests could all observe the same
 		// eligible state (e.g., 4 resets this month) and then all proceed to insert, bypassing the
@@ -968,6 +969,7 @@ func (s *userService) ResetPassword(token, newPassword string) error {
 		if err != nil || !user.IsActive {
 			return fmt.Errorf("el usuario asociado a este token no está activo o no existe")
 		}
+		_ = repo.SetTransactionActor(tx, user.Email)
 
 		// 3c. Validate password policy for the application
 		rules, err := s.ruleService.FindRulesByAppID(reset.ApplicationID)
@@ -1144,6 +1146,7 @@ func (s *userService) Refresh(refreshToken string, clientInfo ...string) (respon
 	// y persistir el nuevo en una transacción. Esto previene que solicitudes concurrentes
 	// con el mismo refresh token puedan ambas tener éxito.
 	if err := s.txManager.WithinTransaction(func(tx repo.TxRepository) error {
+		_ = repo.SetTransactionActor(tx, fmt.Sprintf("uid:%d", rt.UserID))
 		rowsAffected, err := tx.RefreshTokens().DeleteByTokenAtomic(tokenHashStr)
 		if err != nil {
 			return err

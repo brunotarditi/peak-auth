@@ -342,9 +342,21 @@ func TestMfaService_TOTPFlow(t *testing.T) {
 			t.Errorf("se esperaba mfaEnabled=true tras activación")
 		}
 
-		// Validar código TOTP con ValidateTOTPCode
-		if err := svc.ValidateTOTPCode(1, code); err != nil {
-			t.Errorf("ValidateTOTPCode falló con código válido: %v", err)
+		// SEC-07a: Reutilizar inmediatamente el mismo código usado en activación debe rechazarse (anti-replay)
+		if err := svc.ValidateTOTPCode(1, code); err == nil {
+			t.Errorf("se esperaba rechazo anti-replay al reutilizar el código TOTP de activación")
+		}
+
+		// Validar un código nuevo válido dentro del skew permitido (+30s) debe tener éxito una sola vez
+		nextCode, err := totp.GenerateCode(res.Secret, time.Now().Add(30*time.Second))
+		if err != nil {
+			t.Fatalf("error generando siguiente código TOTP: %v", err)
+		}
+		if err := svc.ValidateTOTPCode(1, nextCode); err != nil {
+			t.Errorf("ValidateTOTPCode falló con código nuevo válido: %v", err)
+		}
+		if err := svc.ValidateTOTPCode(1, nextCode); err == nil {
+			t.Errorf("se esperaba rechazo anti-replay al reutilizar el mismo código TOTP por segunda vez")
 		}
 
 		// Código incorrecto debe fallar

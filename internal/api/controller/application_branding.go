@@ -98,8 +98,8 @@ func (ctrl *ApplicationBrandingController) PostAppBranding(c *gin.Context) {
 	currentTheme, _ := ctrl.AppService.GetAppTheme(id)
 
 	request := newApplicationBrandingRequest(c)
-	logoURL := request.LogoURL
-	if uploadedURL, provided, err := uploadApplicationAsset(c, ctrl.StorageService, "logo_file", storage.FolderLogos); provided {
+	logoURL := sanitizeTenantAssetInput(request.LogoURL, storage.FolderLogos, id)
+	if uploadedURL, provided, err := uploadApplicationAsset(c, ctrl.StorageService, "logo_file", storage.ScopedFolder(storage.FolderLogos, id)); provided {
 		if err != nil {
 			ctrl.internalErrorHTML(c, "PostAppBranding.LogoUpload", err, "No se pudo subir el logo.")
 			return
@@ -107,8 +107,8 @@ func (ctrl *ApplicationBrandingController) PostAppBranding(c *gin.Context) {
 		logoURL = uploadedURL
 	}
 
-	faviconURL := request.FaviconURL
-	if uploadedURL, provided, err := uploadApplicationAsset(c, ctrl.StorageService, "favicon_file", storage.FolderFavicon); provided {
+	faviconURL := sanitizeTenantAssetInput(request.FaviconURL, storage.FolderFavicon, id)
+	if uploadedURL, provided, err := uploadApplicationAsset(c, ctrl.StorageService, "favicon_file", storage.ScopedFolder(storage.FolderFavicon, id)); provided {
 		if err != nil {
 			ctrl.internalErrorHTML(c, "PostAppBranding.FaviconUpload", err, "No se pudo subir el favicon.")
 			return
@@ -117,10 +117,10 @@ func (ctrl *ApplicationBrandingController) PostAppBranding(c *gin.Context) {
 	}
 
 	if currentTheme != nil && ctrl.StorageService != nil {
-		if currentTheme.LogoURL != "" && currentTheme.LogoURL != logoURL {
+		if currentTheme.LogoURL != "" && currentTheme.LogoURL != logoURL && storage.IsOwnedAssetURL(currentTheme.LogoURL, storage.FolderLogos, id) {
 			_ = ctrl.StorageService.Delete(c.Request.Context(), currentTheme.LogoURL)
 		}
-		if currentTheme.FaviconURL != "" && currentTheme.FaviconURL != faviconURL {
+		if currentTheme.FaviconURL != "" && currentTheme.FaviconURL != faviconURL && storage.IsOwnedAssetURL(currentTheme.FaviconURL, storage.FolderFavicon, id) {
 			_ = ctrl.StorageService.Delete(c.Request.Context(), currentTheme.FaviconURL)
 		}
 	}
@@ -151,10 +151,10 @@ func (ctrl *ApplicationBrandingController) PostAppThemeReset(c *gin.Context) {
 	}
 
 	if currentTheme, err := ctrl.AppService.GetAppTheme(id); err == nil && currentTheme != nil && ctrl.StorageService != nil {
-		if currentTheme.LogoURL != "" {
+		if currentTheme.LogoURL != "" && storage.IsOwnedAssetURL(currentTheme.LogoURL, storage.FolderLogos, id) {
 			_ = ctrl.StorageService.Delete(c.Request.Context(), currentTheme.LogoURL)
 		}
-		if currentTheme.FaviconURL != "" {
+		if currentTheme.FaviconURL != "" && storage.IsOwnedAssetURL(currentTheme.FaviconURL, storage.FolderFavicon, id) {
 			_ = ctrl.StorageService.Delete(c.Request.Context(), currentTheme.FaviconURL)
 		}
 	}
@@ -228,7 +228,7 @@ func (ctrl *ApplicationBrandingController) upload(c *gin.Context, field, folder,
 
 	currentTheme, _ := ctrl.AppService.GetAppTheme(id)
 
-	url, provided, err := uploadApplicationAsset(c, ctrl.StorageService, field, folder)
+	url, provided, err := uploadApplicationAsset(c, ctrl.StorageService, field, storage.ScopedFolder(folder, id))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -239,9 +239,9 @@ func (ctrl *ApplicationBrandingController) upload(c *gin.Context, field, folder,
 	}
 
 	if currentTheme != nil && ctrl.StorageService != nil {
-		if field == "logo" && currentTheme.LogoURL != "" && currentTheme.LogoURL != url {
+		if field == "logo" && currentTheme.LogoURL != "" && currentTheme.LogoURL != url && storage.IsOwnedAssetURL(currentTheme.LogoURL, storage.FolderLogos, id) {
 			_ = ctrl.StorageService.Delete(c.Request.Context(), currentTheme.LogoURL)
-		} else if field == "favicon" && currentTheme.FaviconURL != "" && currentTheme.FaviconURL != url {
+		} else if field == "favicon" && currentTheme.FaviconURL != "" && currentTheme.FaviconURL != url && storage.IsOwnedAssetURL(currentTheme.FaviconURL, storage.FolderFavicon, id) {
 			_ = ctrl.StorageService.Delete(c.Request.Context(), currentTheme.FaviconURL)
 		}
 	}
@@ -251,4 +251,24 @@ func (ctrl *ApplicationBrandingController) upload(c *gin.Context, field, folder,
 		"url":     url,
 		"message": successMessage,
 	})
+}
+
+// sanitizeTenantAssetInput impide que un tenant referencie en su tema un asset local de otro tenant/usuario
+// o inyecte esquemas peligrosos (javascript:, data:).
+func sanitizeTenantAssetInput(rawURL, baseFolder, appID string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "/static/uploads/") {
+		if storage.IsOwnedAssetURL(trimmed, baseFolder, appID) {
+			return trimmed
+		}
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "https://") {
+		return trimmed
+	}
+	return ""
 }

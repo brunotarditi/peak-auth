@@ -1,6 +1,10 @@
 package repo
 
-import "gorm.io/gorm"
+import (
+	"strings"
+
+	"gorm.io/gorm"
+)
 
 type TxRepository interface {
 	Users() UserRepository
@@ -26,6 +30,34 @@ func NewTransactionManager(db *gorm.DB) TransactionManager {
 // Esta es la implementación que agrupa todo
 type unitOfWork struct {
 	db *gorm.DB
+}
+
+type actorSetter interface {
+	setActor(actor string) error
+}
+
+// SetTransactionActor propaga el identificador del actor a la variable de sesión local
+// de PostgreSQL (set_config('app.current_user', actor, true), equivalente seguro de SET LOCAL)
+// para que los triggers de auditoría registren quién ejecutó la mutación en audit_logs.changed_by.
+func SetTransactionActor(tx TxRepository, actor string) error {
+	actor = strings.TrimSpace(actor)
+	if tx == nil || actor == "" {
+		return nil
+	}
+	if setter, ok := tx.(actorSetter); ok {
+		return setter.setActor(actor)
+	}
+	return nil
+}
+
+func (u *unitOfWork) setActor(actor string) error {
+	if u == nil || u.db == nil {
+		return nil
+	}
+	if u.db.Dialector != nil && u.db.Dialector.Name() == "postgres" {
+		return u.db.Exec("SELECT set_config('app.current_user', ?, true)", actor).Error
+	}
+	return nil
 }
 
 func (u *unitOfWork) Users() UserRepository {

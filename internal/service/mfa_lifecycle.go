@@ -31,6 +31,7 @@ func (s *mfaLifecycleService) disable(userID uint) error {
 
 	if s.txManager != nil {
 		return s.txManager.WithinTransaction(func(tx repo.TxRepository) error {
+			_ = repo.SetTransactionActor(tx, fmt.Sprintf("uid:%d", userID))
 			return disable(tx.Mfa(), tx.Users())
 		})
 	}

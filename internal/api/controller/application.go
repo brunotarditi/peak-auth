@@ -8,6 +8,7 @@ import (
 	"peak-auth/internal/service"
 	"peak-auth/internal/storage"
 	"peak-auth/internal/util"
+	"peak-auth/internal/webhook"
 	"strconv"
 	"strings"
 
@@ -68,17 +69,19 @@ func (ctrl *ApplicationController) GetEditApp(c *gin.Context) {
 			{"Label": app.Name, "URL": "/admin/apps/" + app.AppID},
 			{"Label": "Editar"},
 		},
-		"Title":          "Editar " + app.Name,
-		"Action":         "Guardar cambios",
-		"NameValue":      app.Name,
-		"NameReadonly":   true,
-		"NameDisabled":   true,
-		"NameClass":      "opacity-60 cursor-not-allowed",
-		"HelpText":       "El nombre no puede modificarse después de la creación",
-		"IsActive":       app.IsActive,
-		"IsLocked":       app.AppID == util.AppIdPeakAuth,
-		"SubmitDisabled": true,
-		"StatusApp":      statusText,
+		"Title":            "Editar " + app.Name,
+		"Action":           "Guardar cambios",
+		"NameValue":        app.Name,
+		"DescriptionValue": app.Description,
+		"RedirectURLValue": app.RedirectURL,
+		"NameReadonly":     true,
+		"NameDisabled":     true,
+		"NameClass":        "opacity-60 cursor-not-allowed",
+		"HelpText":         "El nombre no puede modificarse después de la creación",
+		"IsActive":         app.IsActive,
+		"IsLocked":         app.AppID == util.AppIdPeakAuth,
+		"SubmitDisabled":   true,
+		"StatusApp":        statusText,
 	})
 }
 
@@ -347,6 +350,11 @@ func (ctrl *ApplicationController) PostRegenerateSecret(c *gin.Context) {
 	}
 
 	audit.Event(c, "app.secret.regenerate", "app="+id)
+	actorEmailVal, _ := c.Get("user_email")
+	actorStr, _ := actorEmailVal.(string)
+	webhook.Emit(webhook.EventAppSecretRotated, actorStr, map[string]interface{}{
+		"app_id": id,
+	})
 
 	app, _ = ctrl.AppService.GetAppDetails(id)
 

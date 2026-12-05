@@ -149,38 +149,48 @@ func (p *GitHubProvider) Exchange(ctx context.Context, code string) (*BrokerProf
 		return nil, errors.New("GitHub no proveyó ID de usuario")
 	}
 
-	// 3. Consulta de emails (para resolver email primario y verificado aunque el perfil sea privado)
-	verifiedEmail := ghUser.Email
-
+	// 3. Consulta obligatoria de emails verificados: nunca confiar en ghUser.Email de /user
+	// porque GitHub no garantiza que el email público del perfil esté verificado.
 	emailsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user/emails", nil)
-	if err == nil {
-		emailsReq.Header.Set("Authorization", fmt.Sprintf("Bearer %s", tokenResp.AccessToken))
-		emailsReq.Header.Set("Accept", "application/vnd.github+json")
-		emailsReq.Header.Set("User-Agent", "PeakAuth-Broker")
+	if err != nil {
+		return nil, fmt.Errorf("error creando solicitud /user/emails de GitHub: %w", err)
+	}
+	emailsReq.Header.Set("Authorization", fmt.Sprintf("Bearer %s", tokenResp.AccessToken))
+	emailsReq.Header.Set("Accept", "application/vnd.github+json")
+	emailsReq.Header.Set("User-Agent", "PeakAuth-Broker")
 
-		emailsResp, err := p.httpClient.Do(emailsReq)
-		if err == nil {
-			defer emailsResp.Body.Close()
-			if emailsResp.StatusCode == http.StatusOK {
-				emailsBody, _ := io.ReadAll(io.LimitReader(emailsResp.Body, 1<<20))
-				var emailList []githubEmailItem
-				if err := json.Unmarshal(emailsBody, &emailList); err == nil {
-					for _, item := range emailList {
-						if item.Primary && item.Verified {
-							verifiedEmail = item.Email
-							break
-						}
-					}
-					// Si ninguno era primario y verificado, buscar cualquiera verificado
-					if verifiedEmail == "" {
-						for _, item := range emailList {
-							if item.Verified {
-								verifiedEmail = item.Email
-								break
-							}
-						}
-					}
-				}
+	emailsResp, err := p.httpClient.Do(emailsReq)
+	if err != nil {
+		return nil, fmt.Errorf("error de conexión con GitHub /user/emails: %w", err)
+	}
+	defer emailsResp.Body.Close()
+
+	if emailsResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub /user/emails retornó status %d", emailsResp.StatusCode)
+	}
+
+	emailsBody, err := io.ReadAll(io.LimitReader(emailsResp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("error leyendo /user/emails de GitHub: %w", err)
+	}
+
+	var emailList []githubEmailItem
+	if err := json.Unmarshal(emailsBody, &emailList); err != nil {
+		return nil, fmt.Errorf("error parseando JSON /user/emails de GitHub: %w", err)
+	}
+
+	verifiedEmail := ""
+	for _, item := range emailList {
+		if item.Primary && item.Verified && strings.TrimSpace(item.Email) != "" {
+			verifiedEmail = item.Email
+			break
+		}
+	}
+	if verifiedEmail == "" {
+		for _, item := range emailList {
+			if item.Verified && strings.TrimSpace(item.Email) != "" {
+				verifiedEmail = item.Email
+				break
 			}
 		}
 	}

@@ -159,6 +159,9 @@ func SetRoutes(r *gin.Engine, app *app.App) {
 		oauth.GET("/authorize", oauthCtrl.AuthorizeEndpoint)
 		oauth.POST("/token", tokenLimiter, oauthCtrl.TokenEndpoint) // Token Exchange (S2S o SPA)
 		oauth.OPTIONS("/token", oauthCtrl.TokenEndpoint)            // Preflight CORS para clientes SPA
+		oauth.GET("/userinfo", oauthCtrl.UserInfoEndpoint)          // OIDC UserInfo (GET)
+		oauth.POST("/userinfo", oauthCtrl.UserInfoEndpoint)         // OIDC UserInfo (POST)
+		oauth.OPTIONS("/userinfo", oauthCtrl.UserInfoEndpoint)      // Preflight CORS para clientes SPA
 		oauth.GET("/logout", oauthCtrl.LogoutEndpoint)              // Federated Logout (GET)
 		oauth.POST("/logout", oauthCtrl.LogoutEndpoint)             // Federated Logout (POST)
 
@@ -239,8 +242,10 @@ func SetRoutes(r *gin.Engine, app *app.App) {
 	// API V1 Protegida (MFA configuration)
 	// ============================================================================
 	apiPrivate := r.Group("/api/v1")
+	apiPrivate.Use(middleware.RequireHTTPSMiddleware())
 	apiPrivate.Use(middleware.RequestBodyLimitMiddleware(8 * 1024 * 1024))
 	apiPrivate.Use(middleware.CORSMiddleware(app.RuleService))
+	apiPrivate.Use(middleware.CookieCSRFMiddleware())
 	apiPrivate.Use(middleware.AuthMiddleware(app.TokenManager, app.UserRepo))
 	{
 		apiPrivate.POST("/mfa/totp/setup", userCtrl.SetupTOTP)

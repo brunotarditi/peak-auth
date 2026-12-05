@@ -6,6 +6,7 @@ import (
 	"peak-auth/internal/audit"
 	"peak-auth/internal/service"
 	"peak-auth/internal/util"
+	"peak-auth/internal/webhook"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -42,6 +43,12 @@ func (c *RegisterController) Register(ctx *gin.Context) {
 		return
 	}
 
+	webhook.Emit(webhook.EventUserCreated, req.Email, map[string]interface{}{
+		"user_id": user.ID,
+		"email":   user.Email,
+		"app_id":  app.AppID,
+		"source":  "api_register",
+	})
 	ctx.JSON(http.StatusCreated, gin.H{"message": "Usuario creado, verifique su email", "id": user.ID})
 }
 

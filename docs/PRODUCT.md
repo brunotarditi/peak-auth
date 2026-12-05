@@ -23,7 +23,7 @@ Un proveedor de identidad (IdP) autónomo (self-hostable), liviano y de alto ren
 
 - Microservicios, APIs y aplicaciones web/móviles integradas en arquitecturas modernas.
 - Navegadores web de escritorio y móviles para flujos de login SSO, consentimientos y panel administrativo.
-- Gateways, proxies y terminales consumiendo endpoints OAuth (`/oauth/token`, `/oauth/introspect`, `/.well-known/jwks.json`, `/.well-known/openid-configuration`).
+- Gateways, proxies y terminales consumiendo endpoints OAuth (`/oauth/token`, `/api/v1/introspect`, `/.well-known/jwks.json`, `/.well-known/openid-configuration`).
 - Infraestructura desplegable con base de datos PostgreSQL y almacenamiento de avatares desacoplado (disco local o S3/Cloudflare R2 sin costos de transferencia).
 
 ## Capabilities and Constraints
@@ -33,14 +33,16 @@ Un proveedor de identidad (IdP) autónomo (self-hostable), liviano y de alto ren
   - OAuth 2.0 PKCE (RFC 7636) y Client Credentials (RFC 6749 §4.4).
   - JWT asimétrico RS256 con clave privada y verificación pública / JWKS.
   - MFA multimodal completo: TOTP (RFC 6238 con cifrado AES-GCM), WebAuthn/Passkeys y códigos de recuperación con hash bcrypt.
-  - Políticas de seguridad por aplicación (`MFA_POLICY`, `PASSWORD_POLICY`, `SESSION_POLICY`, `REGISTRATION_POLICY`).
+  - Políticas de seguridad por aplicación (`MFA_POLICY`, `PWD_POLICY`, `SESSION_POLICY`, `REGISTRATION_POLICY`).
   - RBAC contextual granular por aplicación.
   - Auditoría de eventos y revocación remota de sesiones activas.
   - Identity brokering (Google y GitHub).
   - Almacenamiento desacoplado de avatares y branding de aplicación.
   - Páginas legales integradas (`/terms` y `/privacy`).
+  - Comprobaciones de liveness y readiness mediante `/health` y `/ready`.
+  - Protección opcional con Cloudflare Turnstile en los flujos web públicos de inicio de sesión y registro.
 - **Restricciones técnicas**:
-  - Backend en Go 1.27 + Gin + GORM + PostgreSQL.
+  - Backend en Go 1.27.4 + Gin + GORM + PostgreSQL.
   - Frontend exclusivamente con **CSS Vanilla** estructurado con variables semánticas (`web/static/css/variables.css`). Prohibido terminantemente el uso de clases de Tailwind CSS.
   - Redacción y UX writing: Español en **Sentence Case** (mayúscula solo en la letra inicial de cada frase o título, nunca Title Case).
   - Criptografía: Tokens firmados con clave RSA privada; passwords con bcrypt; refresh tokens rotativos con SHA-256; secretos TOTP cifrados con AES-GCM.

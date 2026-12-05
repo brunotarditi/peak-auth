@@ -13,23 +13,20 @@ import (
 func LoadSecretsFromInfisical() error {
 	clientID := os.Getenv("INFISICAL_CLIENT_ID")
 	clientSecret := os.Getenv("INFISICAL_CLIENT_SECRET")
-	if clientID == "" || clientSecret == "" {
-		if IsProduction() {
-			return fmt.Errorf("faltan INFISICAL_CLIENT_ID o INFISICAL_CLIENT_SECRET en producción")
-		}
-		return nil
-	}
-
 	siteURL := os.Getenv("INFISICAL_URL")
-	if siteURL == "" {
-		if IsProduction() {
-			return fmt.Errorf("falta INFISICAL_URL en producción")
-		}
-		return nil
-	}
-
 	projectID := os.Getenv("INFISICAL_PROJECT_ID")
 	projectSlug := os.Getenv("INFISICAL_PROJECT_SLUG")
+	if clientID == "" && clientSecret == "" && siteURL == "" && projectID == "" && projectSlug == "" {
+		log.Printf("Infisical no configurado; se utilizarán las variables de entorno")
+		return nil
+	}
+	if clientID == "" || clientSecret == "" {
+		return fmt.Errorf("para usar Infisical se requieren INFISICAL_CLIENT_ID y INFISICAL_CLIENT_SECRET")
+	}
+	if siteURL == "" {
+		return fmt.Errorf("para usar Infisical se requiere INFISICAL_URL")
+	}
+
 	if projectID == "" && projectSlug == "" {
 		if IsProduction() {
 			return fmt.Errorf("falta INFISICAL_PROJECT_ID o INFISICAL_PROJECT_SLUG en producción")

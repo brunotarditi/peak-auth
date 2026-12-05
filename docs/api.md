@@ -17,10 +17,14 @@ Devuelve los metadatos estándar del servidor (endpoints de autorización, token
   "issuer": "peak-auth",
   "authorization_endpoint": "https://auth.tuempresa.com/oauth/authorize",
   "token_endpoint": "https://auth.tuempresa.com/oauth/token",
+  "userinfo_endpoint": "https://auth.tuempresa.com/oauth/userinfo",
+  "end_session_endpoint": "https://auth.tuempresa.com/oauth/logout",
   "jwks_uri": "https://auth.tuempresa.com/.well-known/jwks.json",
   "response_types_supported": ["code"],
+  "grant_types_supported": ["authorization_code", "client_credentials"],
   "subject_types_supported": ["public"],
   "id_token_signing_alg_values_supported": ["RS256"],
+  "scopes_supported": ["openid", "profile", "email"],
   "code_challenge_methods_supported": ["S256"],
   "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic", "none"]
 }
@@ -70,19 +74,64 @@ Inicia el flujo de autenticación. Si el usuario cuenta con sesión SSO (`peak_s
 Location: https://tu-app.com/callback?code=<CODE>&state=<STATE>
 ```
 
-### 2.2 Canje de Código por Tokens (Token Endpoint)
+### 2.2 Canje de Código por Access Token (Token Endpoint)
 `POST /oauth/token`
 
-Intercambia de forma atómica y de un solo uso el `code` por un Access Token firmado y un Refresh Token.
+Intercambia de forma atómica y de un solo uso el `code` por un Access Token firmado. La respuesta actual de este flujo no incluye un refresh token.
 
 **Request Body (`application/x-www-form-urlencoded` o `application/json`):**
 ```text
 grant_type=authorization_code
 &client_id=<CLIENT_ID>
-&client_secret=<CLIENT_SECRET>
 &code=<CODE>
 &redirect_uri=<REDIRECT_URI>
 &code_verifier=<CODE_VERIFIER>
+```
+
+Los clientes públicos con PKCE omiten `client_secret`. Los clientes confidenciales deben autenticarse con su secreto, en el cuerpo o mediante HTTP Basic.
+
+**Response (200 OK):**
+```json
+{
+  "access_token": "<JWT_FIRMADO>",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "id_token": "<ID_TOKEN_OIDC_OPCIONAL_SI_SCOPE_INCLUYE_OPENID>"
+}
+```
+
+### 2.2b OIDC UserInfo
+`GET /oauth/userinfo` (también admite `POST /oauth/userinfo`)
+
+Devuelve los claims estándar OpenID Connect del usuario autenticado mediante `Authorization: Bearer <ACCESS_TOKEN>`, validando en tiempo real el estado activo y la versión de autorización (`authz_version`).
+
+**Response (200 OK):**
+```json
+{
+  "sub": "42",
+  "email": "usuario@ejemplo.com",
+  "email_verified": true,
+  "preferred_username": "usuario@ejemplo.com",
+  "name": "Nombre Apellido",
+  "given_name": "Nombre",
+  "family_name": "Apellido",
+  "picture": "https://cdn.ejemplo.com/avatar.png",
+  "aud": "mi-app",
+  "roles": ["USER"]
+}
+```
+
+### 2.3 Client Credentials (M2M)
+`POST /oauth/token`
+
+Autentica una aplicación backend sin usuario interactivo. Acepta `client_secret_basic` mediante `Authorization: Basic` o credenciales en el cuerpo como formulario o JSON.
+
+**Request Body (`application/x-www-form-urlencoded` o `application/json`):**
+```text
+grant_type=client_credentials
+&client_id=<CLIENT_ID>
+&client_secret=<CLIENT_SECRET>
+&scope=service:read service:write
 ```
 
 **Response (200 OK):**
@@ -90,15 +139,18 @@ grant_type=authorization_code
 {
   "access_token": "<JWT_FIRMADO>",
   "token_type": "Bearer",
-  "expires_in": 3600
+  "expires_in": 3600,
+  "scope": "service:read service:write"
 }
 ```
+
+Este grant no emite refresh tokens. Si no se solicita `scope`, se utiliza el rol de servicio predeterminado.
 
 ---
 
 ## 🛡️ 3. Endpoints Directos API v1
 
-### 3.1 Iniciar Sesión Directo (Resource Owner)
+### 3.1 Iniciar Sesión Directo
 `POST /api/v1/login`
 
 **Request Body (JSON):**
@@ -162,6 +214,25 @@ Intercambia un refresh token válido por uno nuevo, invalidando el token anterio
   "token_type": "Bearer"
 }
 ```
+
+### 3.4 Introspección de Token
+`POST /api/v1/introspect`
+
+Requiere autenticar la aplicación que consume el endpoint con los encabezados `X-App-Id` y `X-App-Secret`.
+
+**Request Body (JSON):**
+```json
+{
+  "token": "<JWT>"
+}
+```
+
+Un token válido y vigente para esa aplicación devuelve `active: true`, junto con sus claims disponibles (`sub`, `aud`, `iss`, `roles`, `scope`, `exp`, `iat`). Un token inválido, expirado, revocado o de otra aplicación devuelve `active: false`.
+
+### 3.5 Health y readiness
+
+- `GET /health` (también `HEAD`): liveness; responde `200` si el proceso está disponible.
+- `GET /ready` (también `HEAD`): readiness; verifica PostgreSQL y el gestor de claves JWT. Responde `200` si ambos están disponibles o `503` si alguno falla.
 
 ---
 

@@ -280,6 +280,9 @@ func setupOAuthControllerTestWithUserAndRules(t *testing.T, customUserSvc *testU
 		oauth.GET("/authorize", ctrl.AuthorizeEndpoint)
 		oauth.POST("/token", ctrl.TokenEndpoint)
 		oauth.OPTIONS("/token", ctrl.TokenEndpoint)
+		oauth.GET("/userinfo", ctrl.UserInfoEndpoint)
+		oauth.POST("/userinfo", ctrl.UserInfoEndpoint)
+		oauth.OPTIONS("/userinfo", ctrl.UserInfoEndpoint)
 		oauth.GET("/logout", ctrl.LogoutEndpoint)
 		oauth.POST("/logout", ctrl.LogoutEndpoint)
 		oauth.GET("/login", ctrl.GetPublicLogin)
@@ -328,7 +331,7 @@ func TestOAuth_Authorize_PasswordResetRevocation_RedirectsToLogin(t *testing.T) 
 	r, tm, _, _ := setupOAuthControllerTestWithUser(t, userSvc)
 
 	// Token emitido antes del cambio de contraseña
-	sessionToken, err := tm.GenerateToken(42, "user@client.com", util.AppIdPeakAuth, []string{"USER"}, time.Hour, true, 0)
+	sessionToken, err := tm.GenerateSSOSessionToken(42, "user@client.com", time.Hour, true, 0)
 	if err != nil {
 		t.Fatalf("error creando token de sesión: %v", err)
 	}
@@ -362,7 +365,7 @@ func TestOAuth_Authorize_AuthzVersionMismatch_RedirectsToLogin(t *testing.T) {
 	r, tm, _, _ := setupOAuthControllerTestWithUser(t, userSvc)
 
 	// Token emitido con authz_version = 0
-	sessionToken, err := tm.GenerateToken(42, "user@client.com", util.AppIdPeakAuth, []string{"USER"}, time.Hour, true, 0)
+	sessionToken, err := tm.GenerateSSOSessionToken(42, "user@client.com", time.Hour, true, 0)
 	if err != nil {
 		t.Fatalf("error creando token de sesión: %v", err)
 	}
@@ -395,7 +398,7 @@ func TestOAuth_Authorize_InactiveUser_RedirectsToLogin(t *testing.T) {
 	}
 	r, tm, _, _ := setupOAuthControllerTestWithUser(t, userSvc)
 
-	sessionToken, err := tm.GenerateToken(42, "user@client.com", util.AppIdPeakAuth, []string{"USER"}, time.Hour, true, 0)
+	sessionToken, err := tm.GenerateSSOSessionToken(42, "user@client.com", time.Hour, true, 0)
 	if err != nil {
 		t.Fatalf("error creando token de sesión: %v", err)
 	}
@@ -420,7 +423,7 @@ func TestOAuth_PKCE_FullFlow_And_ReplayProtection(t *testing.T) {
 	r, tm, oauthRepo, _ := setupOAuthControllerTest(t)
 
 	// 1. Crear sesión SSO válida de Peak Auth
-	sessionToken, err := tm.GenerateToken(42, "user@client.com", util.AppIdPeakAuth, []string{"USER"}, time.Hour, true, 0)
+	sessionToken, err := tm.GenerateSSOSessionToken(42, "user@client.com", time.Hour, true, 0)
 	if err != nil {
 		t.Fatalf("error creando token de sesión: %v", err)
 	}
@@ -530,13 +533,23 @@ func TestOAuth_PKCE_FullFlow_And_ReplayProtection(t *testing.T) {
 	if replayResp["error"] != "invalid_grant" {
 		t.Errorf("se esperaba error 'invalid_grant' en replay attack, obtenido: %v", replayResp["error"])
 	}
+
+	// 7. AISLAMIENTO SEC-05: Un access token normal colocado en peak_session NO debe ser aceptado como sesión SSO
+	accessAsCookie, _ := tm.GenerateToken(42, "user@client.com", util.AppIdPeakAuth, []string{"USER"}, time.Hour, true, 0)
+	wSpoof := httptest.NewRecorder()
+	reqSpoof, _ := http.NewRequest(http.MethodGet, authURL, nil)
+	reqSpoof.AddCookie(&http.Cookie{Name: "peak_session", Value: accessAsCookie})
+	r.ServeHTTP(wSpoof, reqSpoof)
+	if wSpoof.Code != http.StatusFound || !strings.HasPrefix(wSpoof.Header().Get("Location"), "/oauth/login") {
+		t.Fatalf("se esperaba redirección a /oauth/login cuando peak_session contiene un access token, obtenido status=%d loc=%s", wSpoof.Code, wSpoof.Header().Get("Location"))
+	}
 }
 
 // TestOAuth_PKCE_WrongVerifier_Rejected comprueba que un code_verifier incorrecto cause invalid_grant
 func TestOAuth_PKCE_WrongVerifier_Rejected(t *testing.T) {
 	r, tm, oauthRepo, _ := setupOAuthControllerTest(t)
 
-	sessionToken, _ := tm.GenerateToken(10, "u@test.com", util.AppIdPeakAuth, []string{"USER"}, time.Hour, true, 0)
+	sessionToken, _ := tm.GenerateSSOSessionToken(10, "u@test.com", time.Hour, true, 0)
 
 	// Grant consent
 	oauthRepo.CreateConsent(&model.UserConsent{
@@ -587,7 +600,7 @@ func TestOAuth_PKCE_WrongVerifier_Rejected(t *testing.T) {
 func TestOAuth_InvalidClientSecret_Rejected(t *testing.T) {
 	r, tm, oauthRepo, _ := setupOAuthControllerTest(t)
 
-	sessionToken, _ := tm.GenerateToken(10, "u@test.com", util.AppIdPeakAuth, []string{"USER"}, time.Hour, true, 0)
+	sessionToken, _ := tm.GenerateSSOSessionToken(10, "u@test.com", time.Hour, true, 0)
 
 	// Grant consent
 	oauthRepo.CreateConsent(&model.UserConsent{
@@ -658,7 +671,7 @@ func TestOAuth_Authorize_WithoutConsent_RedirectsToConsentPage(t *testing.T) {
 	r, tm, _, _ := setupOAuthControllerTest(t)
 
 	// Create valid session but NO consent
-	sessionToken, err := tm.GenerateToken(42, "user@client.com", util.AppIdPeakAuth, []string{"USER"}, time.Hour, true, 0)
+	sessionToken, err := tm.GenerateSSOSessionToken(42, "user@client.com", time.Hour, true, 0)
 	if err != nil {
 		t.Fatalf("error creando token de sesión: %v", err)
 	}
@@ -691,7 +704,7 @@ func TestOAuth_Authorize_WithConsent_IssuesCodeDirectly(t *testing.T) {
 	r, tm, oauthRepo, _ := setupOAuthControllerTest(t)
 
 	// Create valid session AND grant consent
-	sessionToken, err := tm.GenerateToken(42, "user@client.com", util.AppIdPeakAuth, []string{"USER"}, time.Hour, true, 0)
+	sessionToken, err := tm.GenerateSSOSessionToken(42, "user@client.com", time.Hour, true, 0)
 	if err != nil {
 		t.Fatalf("error creando token de sesión: %v", err)
 	}
@@ -1460,6 +1473,153 @@ func TestOAuth_PostPublicRegister_RegistrationNotAllowed(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "El registro no está habilitado para esta aplicación") {
 		t.Errorf("se esperaba mensaje de registro no habilitado, obtenido: %s", w.Body.String())
+	}
+}
+
+func TestOAuth_OIDC_IDToken_And_UserInfo(t *testing.T) {
+	userSvc := &testUserService{
+		findUserFn: func(userID uint) (*model.User, error) {
+			return &model.User{
+				Email:        "oidc@client.com",
+				IsActive:     true,
+				IsVerified:   true,
+				AuthzVersion: 0,
+				Profile: model.Profile{
+					FirstName: "Ada",
+					LastName:  "Lovelace",
+					AvatarURL: "https://cdn.example.com/ada.png",
+				},
+			}, nil
+		},
+	}
+
+	r, tm, oauthRepo, _ := setupOAuthControllerTestWithUser(t, userSvc)
+	userSvc.completeLoginFn = func(userID uint, publicAppID string, mfaCompleted bool) (response.TokenResponse, error) {
+		tok, err := tm.GenerateToken(userID, "oidc@client.com", publicAppID, []string{"USER", "ADMIN"}, time.Hour, mfaCompleted, 0)
+		if err != nil {
+			return response.TokenResponse{}, err
+		}
+		return response.TokenResponse{
+			AccessToken: tok,
+			ExpiresIn:   3600,
+		}, nil
+	}
+
+	// Registrar endpoint de discovery para validar userinfo_endpoint
+	discCtrl := &DiscoveryController{TokenManager: tm}
+	r.GET("/.well-known/openid-configuration", discCtrl.OpenIDConfiguration)
+
+	sessionToken, err := tm.GenerateSSOSessionToken(42, "oidc@client.com", time.Hour, true, 0)
+	if err != nil {
+		t.Fatalf("error creando sesión SSO: %v", err)
+	}
+	oauthRepo.CreateConsent(&model.UserConsent{
+		UserID:        42,
+		ClientID:      "client-portal",
+		ApplicationID: 10,
+		GrantedAt:     time.Now(),
+	})
+
+	verifier := "oidc-verifier-12345678901234567890123456789012"
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	// 1. Solicitar /oauth/authorize con scope="openid profile email" y nonce
+	authReqURL := fmt.Sprintf("/oauth/authorize?client_id=client-portal&redirect_uri=%s&response_type=code&state=st-oidc&scope=%s&nonce=nonce-abc-999&code_challenge=%s&code_challenge_method=S256",
+		url.QueryEscape("https://portal.client.com/oauth/callback"),
+		url.QueryEscape("openid profile email"),
+		url.QueryEscape(challenge),
+	)
+	wAuth := httptest.NewRecorder()
+	reqAuth, _ := http.NewRequest(http.MethodGet, authReqURL, nil)
+	reqAuth.AddCookie(&http.Cookie{Name: "peak_session", Value: sessionToken})
+	r.ServeHTTP(wAuth, reqAuth)
+
+	if wAuth.Code != http.StatusFound {
+		t.Fatalf("se esperaba 302 en /oauth/authorize OIDC, obtenido %d", wAuth.Code)
+	}
+	cbParsed, _ := url.Parse(wAuth.Header().Get("Location"))
+	code := cbParsed.Query().Get("code")
+	if code == "" {
+		t.Fatalf("no se recibió código OAuth")
+	}
+
+	// 2. Canjear en /oauth/token -> debe incluir id_token firmado con nonce y at_hash
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"client_id":     {"client-portal"},
+		"client_secret": {"client-portal-secret-12345"},
+		"code":          {code},
+		"redirect_uri":  {"https://portal.client.com/oauth/callback"},
+		"code_verifier": {verifier},
+	}
+	wTok := httptest.NewRecorder()
+	reqTok, _ := http.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(form.Encode()))
+	reqTok.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.ServeHTTP(wTok, reqTok)
+
+	if wTok.Code != http.StatusOK {
+		t.Fatalf("se esperaba 200 en /oauth/token, obtenido %d: %s", wTok.Code, wTok.Body.String())
+	}
+
+	var tokResp map[string]interface{}
+	_ = json.Unmarshal(wTok.Body.Bytes(), &tokResp)
+	accessToken, _ := tokResp["access_token"].(string)
+	idToken, _ := tokResp["id_token"].(string)
+	if idToken == "" {
+		t.Fatalf("se esperaba id_token en respuesta OIDC cuando scope incluye openid: %+v", tokResp)
+	}
+
+	idClaims, err := tm.VerifyTokenForApp(idToken, "client-portal")
+	if err != nil {
+		t.Fatalf("error verificando id_token: %v", err)
+	}
+	if idClaims.TokenType != "id_token" {
+		t.Errorf("se esperaba TokenType=id_token, obtenido %q", idClaims.TokenType)
+	}
+	if idClaims.Nonce != "nonce-abc-999" {
+		t.Errorf("se esperaba nonce='nonce-abc-999', obtenido %q", idClaims.Nonce)
+	}
+	if idClaims.Email != "oidc@client.com" || idClaims.Name != "Ada Lovelace" {
+		t.Errorf("claims de perfil inesperados en id_token: email=%q name=%q", idClaims.Email, idClaims.Name)
+	}
+	atSum := sha256.Sum256([]byte(accessToken))
+	expectedAtHash := base64.RawURLEncoding.EncodeToString(atSum[:16])
+	if idClaims.AtHash != expectedAtHash {
+		t.Errorf("at_hash inválido: esperado %q, obtenido %q", expectedAtHash, idClaims.AtHash)
+	}
+
+	// 3. Consultar GET /oauth/userinfo con el access_token emitido
+	wInfo := httptest.NewRecorder()
+	reqInfo, _ := http.NewRequest(http.MethodGet, "/oauth/userinfo", nil)
+	reqInfo.Header.Set("Authorization", "Bearer "+accessToken)
+	r.ServeHTTP(wInfo, reqInfo)
+
+	if wInfo.Code != http.StatusOK {
+		t.Fatalf("se esperaba 200 en /oauth/userinfo, obtenido %d: %s", wInfo.Code, wInfo.Body.String())
+	}
+	var userInfo map[string]interface{}
+	_ = json.Unmarshal(wInfo.Body.Bytes(), &userInfo)
+	if userInfo["sub"] != "42" || userInfo["email"] != "oidc@client.com" || userInfo["name"] != "Ada Lovelace" {
+		t.Errorf("respuesta inesperada de /oauth/userinfo: %+v", userInfo)
+	}
+
+	// 4. Seguridad: un id_token o M2M token NO debe ser aceptado como Bearer en /oauth/userinfo
+	wBad := httptest.NewRecorder()
+	reqBad, _ := http.NewRequest(http.MethodGet, "/oauth/userinfo", nil)
+	reqBad.Header.Set("Authorization", "Bearer "+idToken)
+	r.ServeHTTP(wBad, reqBad)
+	if wBad.Code != http.StatusUnauthorized {
+		t.Fatalf("un id_token no debe ser aceptado como access_token en /oauth/userinfo, obtenido %d", wBad.Code)
+	}
+
+	// 5. Discovery expone userinfo_endpoint y scopes_supported
+	wDisc := httptest.NewRecorder()
+	reqDisc, _ := http.NewRequest(http.MethodGet, "/.well-known/openid-configuration", nil)
+	reqDisc.Host = "auth.example.com"
+	r.ServeHTTP(wDisc, reqDisc)
+	if wDisc.Code != http.StatusOK || !strings.Contains(wDisc.Body.String(), "/oauth/userinfo") {
+		t.Fatalf("discovery no expone userinfo_endpoint: %s", wDisc.Body.String())
 	}
 }
 

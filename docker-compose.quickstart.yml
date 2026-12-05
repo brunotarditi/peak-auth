@@ -1,0 +1,51 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: peak-auth-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-peak_auth}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-peak_auth_dev_password}
+      POSTGRES_DB: ${DB_NAME:-peak_auth}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - peak_auth_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-peak_auth} -d ${DB_NAME:-peak_auth}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  peak-auth:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: peak-auth-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      ENV: ${ENV:-development}
+      PORT: "8080"
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${DB_USER:-peak_auth}
+      DB_PASSWORD: ${DB_PASSWORD:-peak_auth_dev_password}
+      DB_NAME: ${DB_NAME:-peak_auth}
+      DB_SSLMODE: disable
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-CONSOLE}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      UPLOADS_DIR: /tmp/peak-auth-uploads
+      JWT_ISSUER: ${JWT_ISSUER:-peak-auth}
+      JWT_KEY_ID: ${JWT_KEY_ID:-peak-auth-key-1}
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?Defina JWT_PRIVATE_KEY en su archivo .env}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Defina MFA_ENCRYPTION_KEY en su archivo .env}
+
+volumes:
+  peak_auth_pgdata:

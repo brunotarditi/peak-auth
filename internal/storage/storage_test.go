@@ -45,13 +45,35 @@ func TestLocalStorageService_UploadAndValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("Upload valid SVG succeeds", func(t *testing.T) {
-		url, err := svc.Upload(ctx, bytes.NewReader(svgContent), "brand.svg", FolderLogos)
-		if err != nil {
-			t.Fatalf("expected upload to succeed, got: %v", err)
+	t.Run("Upload SVG is rejected to prevent same-origin Stored XSS", func(t *testing.T) {
+		_, err := svc.Upload(ctx, bytes.NewReader(svgContent), "brand.svg", FolderLogos)
+		if err != ErrInvalidFileType {
+			t.Fatalf("expected ErrInvalidFileType for SVG upload, got: %v", err)
 		}
-		if !strings.HasPrefix(url, "/static/uploads/logos/") || !strings.HasSuffix(url, ".svg") {
-			t.Errorf("unexpected url format: %s", url)
+		smilSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><animate onbegin="alert(1)" attributeName="x"/></svg>`)
+		_, err = svc.Upload(ctx, bytes.NewReader(smilSVG), "smil.svg", FolderAvatars)
+		if err != ErrInvalidFileType {
+			t.Fatalf("expected ErrInvalidFileType for SMIL SVG upload, got: %v", err)
+		}
+	})
+
+	t.Run("Scoped uploads generate distinct random filenames and enforce ownership", func(t *testing.T) {
+		urlA, err := svc.Upload(ctx, bytes.NewReader(pngHeader), "logo.png", ScopedFolder(FolderLogos, "app-a"))
+		if err != nil {
+			t.Fatalf("upload A failed: %v", err)
+		}
+		urlB, err := svc.Upload(ctx, bytes.NewReader(pngHeader), "logo.png", ScopedFolder(FolderLogos, "app-b"))
+		if err != nil {
+			t.Fatalf("upload B failed: %v", err)
+		}
+		if urlA == urlB {
+			t.Fatalf("expected distinct URLs for different tenants uploading identical content, got %s", urlA)
+		}
+		if !IsOwnedAssetURL(urlA, FolderLogos, "app-a") {
+			t.Errorf("expected urlA %s to be owned by app-a", urlA)
+		}
+		if IsOwnedAssetURL(urlA, FolderLogos, "app-b") {
+			t.Errorf("urlA %s must NOT be considered owned by app-b", urlA)
 		}
 	})
 

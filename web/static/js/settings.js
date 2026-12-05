@@ -803,7 +803,10 @@ function initSettingsPage() {
                             cancelButtonText: 'Cancelar'
                         });
                         if (confirm.isConfirmed) {
-                            const dRes = await fetch('/api/v1/mfa/webauthn/credentials/' + encodeURIComponent(k.id), { method: 'DELETE' });
+                            const dRes = await fetch('/api/v1/mfa/webauthn/credentials/' + encodeURIComponent(k.id), {
+                                method: 'DELETE',
+                                headers: { 'X-CSRF-Token': csrfToken }
+                            });
                             if (dRes.ok) {
                                 showToast('Llave de acceso eliminada', 'success');
                                 loadMfaSummary();
@@ -901,7 +904,10 @@ function initSettingsPage() {
             });
 
             if (confirm.isConfirmed) {
-                const res = await fetch('/api/v1/user/sessions/' + sessionId, { method: 'DELETE' });
+                const res = await fetch('/api/v1/user/sessions/' + sessionId, {
+                    method: 'DELETE',
+                    headers: { 'X-CSRF-Token': csrfToken }
+                });
                 if (res.ok) {
                     showToast('Sesión revocada exitosamente', 'success');
                     window.location.reload();
@@ -938,7 +944,10 @@ function initSettingsPage() {
 
                 const res = await fetch('/api/v1/user/sessions/revoke-others', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-Token': csrfToken
+                    },
                     body: JSON.stringify({ current_session_id: currentSessionId })
                 });
                 if (res.ok) {
@@ -965,7 +974,10 @@ function initSettingsPage() {
             });
 
             if (confirm.isConfirmed) {
-                const res = await fetch('/api/v1/user/applications/' + encodeURIComponent(clientId), { method: 'DELETE' });
+                const res = await fetch('/api/v1/user/applications/' + encodeURIComponent(clientId), {
+                    method: 'DELETE',
+                    headers: { 'X-CSRF-Token': csrfToken }
+                });
                 if (res.ok) {
                     showToast('Acceso revocado exitosamente', 'success');
                     window.location.reload();

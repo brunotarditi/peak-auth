@@ -9,6 +9,7 @@ import (
 	"peak-auth/internal/storage"
 	"peak-auth/internal/store/repo"
 	"peak-auth/internal/util"
+	"peak-auth/internal/webhook"
 	"time"
 
 	"gorm.io/gorm"
@@ -103,6 +104,7 @@ func NewApp(db *gorm.DB, jwtManager *auth.JWTManager) *App {
 
 	// 3. Iniciar Tareas en Segundo Plano
 	oauthService.StartCleanupTask(10 * time.Minute)
+	webhook.InitFromEnv()
 
 	return &App{
 		DB:             db,

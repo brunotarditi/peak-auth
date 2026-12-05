@@ -14,11 +14,20 @@ import (
 	"time"
 )
 
+type OAuthExchangeResult struct {
+	UserID       uint
+	MfaCompleted bool
+	Scope        string
+	Nonce        string
+}
+
 type OAuthService interface {
 	ValidateClientRedirect(clientID, redirectURI string) error
 	ValidateLogoutRedirect(clientID, redirectURI string) error
 	GenerateAuthorizationCode(userID uint, clientID, redirectURI, codeChallenge, codeChallengeMethod string, mfaCompleted bool) (string, error)
+	GenerateAuthorizationCodeWithOIDC(userID uint, clientID, redirectURI, codeChallenge, codeChallengeMethod, scope, nonce string, mfaCompleted bool) (string, error)
 	ExchangeCodeForToken(clientID, clientSecret, codeStr, redirectURI, codeVerifier string) (uint, bool, error)
+	ExchangeCodeForTokenWithOIDC(clientID, clientSecret, codeStr, redirectURI, codeVerifier string) (OAuthExchangeResult, error)
 	AuthenticateClientCredentials(clientID, clientSecret string) (*model.Application, error)
 	StartCleanupTask(interval time.Duration)
 	HasValidConsent(userID uint, clientID string) (bool, error)
@@ -158,21 +167,21 @@ func isLoopbackAddress(host string) bool {
 }
 
 func (s *oauthService) GenerateAuthorizationCode(userID uint, clientID, redirectURI, codeChallenge, codeChallengeMethod string, mfaCompleted bool) (string, error) {
+	return s.GenerateAuthorizationCodeWithOIDC(userID, clientID, redirectURI, codeChallenge, codeChallengeMethod, "", "", mfaCompleted)
+}
+
+func (s *oauthService) GenerateAuthorizationCodeWithOIDC(userID uint, clientID, redirectURI, codeChallenge, codeChallengeMethod, scope, nonce string, mfaCompleted bool) (string, error) {
 	// Verificar que el app existe y que la redirect URI coincide exactamente
 	if err := s.ValidateClientRedirect(clientID, redirectURI); err != nil {
 		return "", err
 	}
 
-	// Normalizar método PKCE si hay challenge
+	// Exigir exclusivamente S256 cuando se utiliza PKCE (OAuth 2.1 / RFC 7636 §4.2)
 	if codeChallenge != "" {
-		if codeChallengeMethod == "" {
-			codeChallengeMethod = "plain"
+		if !strings.EqualFold(codeChallengeMethod, "S256") {
+			return "", errors.New("code_challenge_method inválido: se requiere S256")
 		}
-		methodUpper := strings.ToUpper(codeChallengeMethod)
-		if methodUpper != "S256" && methodUpper != "PLAIN" {
-			return "", errors.New("code_challenge_method no soportado (use S256 o plain)")
-		}
-		codeChallengeMethod = methodUpper
+		codeChallengeMethod = "S256"
 	}
 
 	// Generar código aleatorio seguro (32 bytes = 43 caracteres base64)
@@ -190,6 +199,8 @@ func (s *oauthService) GenerateAuthorizationCode(userID uint, clientID, redirect
 		RedirectURI:         redirectURI,
 		CodeChallenge:       codeChallenge,
 		CodeChallengeMethod: codeChallengeMethod,
+		Scope:               strings.TrimSpace(scope),
+		Nonce:               strings.TrimSpace(nonce),
 		MfaCompleted:        mfaCompleted,
 		ExpiresAt:           time.Now().Add(5 * time.Minute),
 	}
@@ -202,20 +213,28 @@ func (s *oauthService) GenerateAuthorizationCode(userID uint, clientID, redirect
 }
 
 func (s *oauthService) ExchangeCodeForToken(clientID, clientSecret, codeStr, redirectURI, codeVerifier string) (uint, bool, error) {
+	res, err := s.ExchangeCodeForTokenWithOIDC(clientID, clientSecret, codeStr, redirectURI, codeVerifier)
+	if err != nil {
+		return 0, false, err
+	}
+	return res.UserID, res.MfaCompleted, nil
+}
+
+func (s *oauthService) ExchangeCodeForTokenWithOIDC(clientID, clientSecret, codeStr, redirectURI, codeVerifier string) (OAuthExchangeResult, error) {
 	// 1. Validar las credenciales del cliente (app)
 	if clientSecret != "" {
 		_, err := s.appRepo.ValidateSecret(clientID, clientSecret)
 		if err != nil {
-			return 0, false, errors.New("credenciales de cliente inválidas")
+			return OAuthExchangeResult{}, errors.New("credenciales de cliente inválidas")
 		}
 	} else {
 		// Cliente público (método auth "none"): verificar existencia y estado activo de la app
 		app, err := s.appRepo.FindByAppID(clientID)
 		if err != nil {
-			return 0, false, errors.New("credenciales de cliente inválidas")
+			return OAuthExchangeResult{}, errors.New("credenciales de cliente inválidas")
 		}
 		if !app.IsActive {
-			return 0, false, errors.New("la aplicación está desactivada")
+			return OAuthExchangeResult{}, errors.New("la aplicación está desactivada")
 		}
 	}
 
@@ -223,41 +242,42 @@ func (s *oauthService) ExchangeCodeForToken(clientID, clientSecret, codeStr, red
 	// Validación de client binding y expiración ocurre dentro de la transacción antes de consumir
 	code, err := s.oauthRepo.GetAndConsumeCodeForClient(codeStr, clientID)
 	if err != nil {
-		return 0, false, errors.New("código de autorización inválido o ya utilizado")
+		return OAuthExchangeResult{}, errors.New("código de autorización inválido o ya utilizado")
 	}
 
 	// 3. Validación estricta de redirect_uri (RFC 6749 Sección 4.1.3)
 	// RFC 6749 Section 4.1.3: redirect_uri must match exactly
 	if code.RedirectURI != "" || redirectURI != "" {
 		if redirectURI != code.RedirectURI {
-			return 0, false, errors.New("redirect_uri no coincide con la asociada al código de autorización")
+			return OAuthExchangeResult{}, errors.New("redirect_uri no coincide con la asociada al código de autorización")
 		}
 	}
 
 	// 6. Validación de PKCE (RFC 7636) y requerimiento para clientes públicos
 	if clientSecret == "" && code.CodeChallenge == "" {
-		return 0, false, errors.New("se requiere client_secret para códigos de autorización sin PKCE")
+		return OAuthExchangeResult{}, errors.New("se requiere client_secret para códigos de autorización sin PKCE")
 	}
 
 	if code.CodeChallenge != "" {
 		if codeVerifier == "" {
-			return 0, false, errors.New("code_verifier es requerido para este código de autorización")
+			return OAuthExchangeResult{}, errors.New("code_verifier es requerido para este código de autorización")
 		}
-
-		if code.CodeChallengeMethod == "S256" {
-			h := sha256.Sum256([]byte(codeVerifier))
-			computed := base64.RawURLEncoding.EncodeToString(h[:])
-			if subtle.ConstantTimeCompare([]byte(computed), []byte(code.CodeChallenge)) != 1 {
-				return 0, false, errors.New("code_verifier inválido")
-			}
-		} else { // PLAIN
-			if subtle.ConstantTimeCompare([]byte(codeVerifier), []byte(code.CodeChallenge)) != 1 {
-				return 0, false, errors.New("code_verifier inválido")
-			}
+		if code.CodeChallengeMethod != "S256" {
+			return OAuthExchangeResult{}, errors.New("code_challenge_method no soportado: se requiere S256")
+		}
+		h := sha256.Sum256([]byte(codeVerifier))
+		computed := base64.RawURLEncoding.EncodeToString(h[:])
+		if subtle.ConstantTimeCompare([]byte(computed), []byte(code.CodeChallenge)) != 1 {
+			return OAuthExchangeResult{}, errors.New("code_verifier inválido")
 		}
 	}
 
-	return code.UserID, code.MfaCompleted, nil
+	return OAuthExchangeResult{
+		UserID:       code.UserID,
+		MfaCompleted: code.MfaCompleted,
+		Scope:        code.Scope,
+		Nonce:        code.Nonce,
+	}, nil
 }
 
 // StartCleanupTask inicia una goroutine que borra periódicamente los códigos expirados

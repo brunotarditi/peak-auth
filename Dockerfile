@@ -21,7 +21,7 @@ COPY --from=builder --chown=65532:65532 /out/peak-auth ./peak-auth
 COPY --from=builder --chown=65532:65532 /src/web/templates ./web/templates
 COPY --from=builder --chown=65532:65532 /src/web/static ./web/static
 
-ENV TZ=America/Argentina/Buenos_Aires
+ENV TZ=UTC
 
 EXPOSE 8080
 

@@ -147,6 +147,11 @@ func (s *applicationService) CreateApp(name, description, redirectURL string, is
 
 	if s.txManager != nil {
 		err = s.txManager.WithinTransaction(func(tx repo.TxRepository) error {
+			actor := "system"
+			if creatorID != nil {
+				actor = fmt.Sprintf("uid:%d", *creatorID)
+			}
+			_ = repo.SetTransactionActor(tx, actor)
 			return create(tx.Apps(), tx.Roles(), tx.UAR(), tx.Rules())
 		})
 	} else {
@@ -288,6 +293,7 @@ func (s *applicationService) RegisterUserInApp(userEmail, roleName string, app *
 	}
 
 	return s.txManager.WithinTransaction(func(tx repo.TxRepository) error {
+		_ = repo.SetTransactionActor(tx, "app:"+app.AppID)
 		user, err := tx.Users().FindByEmail(userEmail)
 		isNewUser := false
 
@@ -433,6 +439,11 @@ func (s *applicationService) TransferOwnership(appID string, currentUserID, newO
 	}
 
 	return s.txManager.WithinTransaction(func(tx repo.TxRepository) error {
+		actor := fmt.Sprintf("uid:%d", newOwnerID)
+		if app.OwnerID != nil {
+			actor = fmt.Sprintf("uid:%d", *app.OwnerID)
+		}
+		_ = repo.SetTransactionActor(tx, actor)
 		if err := tx.Apps().UpdateColumns(app.ID, map[string]interface{}{"owner_id": newOwnerID}); err != nil {
 			return err
 		}

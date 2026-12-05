@@ -162,6 +162,17 @@ func TestBrokerService_GetAuthURL(t *testing.T) {
 			t.Fatal("expected error for unsupported provider, got nil")
 		}
 	})
+
+	t.Run("Mismatched redirect_uri rejected (SEC-06)", func(t *testing.T) {
+		relay := broker.RelayState{
+			ClientID:    "valid-app",
+			RedirectURI: "https://evil-attacker.com/callback",
+		}
+		_, err := svc.GetAuthURL("google", relay)
+		if err == nil || !strings.Contains(err.Error(), "no coincide") {
+			t.Fatalf("expected redirect_uri mismatch error, got %v", err)
+		}
+	})
 }
 
 func TestBrokerService_ProcessCallback_NewUserCreation(t *testing.T) {

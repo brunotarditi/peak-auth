@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"net/http"
 	"peak-auth/internal/util"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -57,6 +58,40 @@ func CSRFMiddleware() gin.HandlerFunc {
 // AdminCSRFMiddleware es un alias de compatibilidad para CSRFMiddleware.
 func AdminCSRFMiddleware() gin.HandlerFunc {
 	return CSRFMiddleware()
+}
+
+// CookieCSRFMiddleware aplica protección CSRF double-submit + Origin únicamente
+// cuando la petición mutadora NO utiliza autenticación stateless por encabezado
+// Authorization: Bearer. Dado que AuthMiddleware prioriza Authorization: Bearer
+// sobre la cookie admin_token, los clientes API puros quedan exentos de CSRF
+// mientras que las peticiones del navegador autenticadas por cookie quedan protegidas.
+func CookieCSRFMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		token := getOrCreateCSRFToken(c)
+		c.Set("csrf_token", token)
+
+		if isSafeMethod(c.Request.Method) {
+			c.Next()
+			return
+		}
+
+		if strings.HasPrefix(c.GetHeader("Authorization"), "Bearer ") {
+			c.Next()
+			return
+		}
+
+		if !validateOrigin(c) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "origen no válido o ausente"})
+			return
+		}
+
+		if !validateCSRFToken(c, token) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "token CSRF inválido o ausente"})
+			return
+		}
+
+		c.Next()
+	}
 }
 
 func getOrCreateCSRFToken(c *gin.Context) string {

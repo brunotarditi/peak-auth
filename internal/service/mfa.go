@@ -17,6 +17,8 @@ import (
 	"peak-auth/internal/store/repo"
 	"peak-auth/internal/util"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -49,10 +51,12 @@ type MfaService interface {
 }
 
 type mfaService struct {
-	mfaRepo   repo.MfaRepository
-	userRepo  repo.UserRepository
-	txManager repo.TransactionManager
-	lifecycle *mfaLifecycleService
+	mfaRepo       repo.MfaRepository
+	userRepo      repo.UserRepository
+	txManager     repo.TransactionManager
+	lifecycle     *mfaLifecycleService
+	usedTOTPMu    sync.Mutex
+	usedTOTPCodes map[string]int64
 }
 
 func NewMfaService(mfaRepo repo.MfaRepository, userRepo repo.UserRepository, txManager ...repo.TransactionManager) MfaService {
@@ -61,11 +65,44 @@ func NewMfaService(mfaRepo repo.MfaRepository, userRepo repo.UserRepository, txM
 		manager = txManager[0]
 	}
 	return &mfaService{
-		mfaRepo:   mfaRepo,
-		userRepo:  userRepo,
-		txManager: manager,
-		lifecycle: newMfaLifecycleService(mfaRepo, userRepo, manager),
+		mfaRepo:       mfaRepo,
+		userRepo:      userRepo,
+		txManager:     manager,
+		lifecycle:     newMfaLifecycleService(mfaRepo, userRepo, manager),
+		usedTOTPCodes: make(map[string]int64),
 	}
+}
+
+// consumeTOTPCode registra el código TOTP utilizado durante su ventana completa de validez (90s = 30s + ±1 skew)
+// para impedir ataques de replay dentro del mismo intervalo de tiempo (RFC 6238 §5.2).
+func (s *mfaService) consumeTOTPCode(userID uint, code string) bool {
+	normalized := strings.TrimSpace(code)
+	if normalized == "" {
+		return false
+	}
+
+	now := time.Now().Unix()
+	key := fmt.Sprintf("%d:%s", userID, normalized)
+
+	s.usedTOTPMu.Lock()
+	defer s.usedTOTPMu.Unlock()
+
+	if s.usedTOTPCodes == nil {
+		s.usedTOTPCodes = make(map[string]int64)
+	}
+
+	for k, exp := range s.usedTOTPCodes {
+		if exp <= now {
+			delete(s.usedTOTPCodes, k)
+		}
+	}
+
+	if exp, exists := s.usedTOTPCodes[key]; exists && exp > now {
+		return false
+	}
+
+	s.usedTOTPCodes[key] = now + 90
+	return true
 }
 
 // SetupTOTP genera un nuevo secreto TOTP para el usuario.
@@ -146,8 +183,12 @@ func (s *mfaService) VerifyAndActivateTOTP(userID uint, code string) ([]string, 
 	}
 
 	// Validar código
+	code = strings.TrimSpace(code)
 	if !totp.Validate(code, secret) {
 		return nil, fmt.Errorf("código TOTP inválido. Verifique que la hora de su dispositivo esté sincronizada")
+	}
+	if !s.consumeTOTPCode(userID, code) {
+		return nil, fmt.Errorf("este código TOTP ya fue utilizado; espere al siguiente código")
 	}
 
 	// Activar credencial
@@ -181,8 +222,12 @@ func (s *mfaService) ValidateTOTPCode(userID uint, code string) error {
 		return fmt.Errorf("error interno al procesar la credencial")
 	}
 
+	code = strings.TrimSpace(code)
 	if !totp.Validate(code, secret) {
 		return fmt.Errorf("código TOTP inválido")
+	}
+	if !s.consumeTOTPCode(userID, code) {
+		return fmt.Errorf("este código TOTP ya fue utilizado; espere al siguiente código")
 	}
 
 	return nil

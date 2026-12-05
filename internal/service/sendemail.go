@@ -64,7 +64,7 @@ func NewEmailService() *EmailService {
 	providerType := os.Getenv("EMAIL_PROVIDER") // "RESEND" o "CONSOLE"
 	from := os.Getenv("EMAIL_FROM")
 	if from == "" {
-		from = "Peak Auth <no-reply@brunotarditi.com>"
+		from = "Peak Auth <no-reply@example.com>"
 	}
 
 	var provider EmailProvider

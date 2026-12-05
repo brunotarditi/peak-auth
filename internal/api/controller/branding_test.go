@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -219,6 +221,81 @@ func TestApplicationController_Branding(t *testing.T) {
 		}
 		if appSvc.app.Theme != nil {
 			t.Errorf("se esperaba tema reseteado a nil, pero tiene: %+v", appSvc.app.Theme)
+		}
+	})
+
+	t.Run("PostAppBranding and Reset cannot delete another tenant's asset", func(t *testing.T) {
+		tempDir := t.TempDir()
+		storageSvc, err := storage.NewLocalStorageService(tempDir)
+		if err != nil {
+			t.Fatalf("fallo al crear storage: %v", err)
+		}
+
+		pngBytes := []byte{
+			0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+			0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+		}
+		victimURL, err := storageSvc.Upload(httptest.NewRequest(http.MethodPost, "/", nil).Context(), bytes.NewReader(pngBytes), "victim.png", storage.ScopedFolder(storage.FolderLogos, "victim-app"))
+		if err != nil {
+			t.Fatalf("fallo subiendo logo de víctima: %v", err)
+		}
+
+		ownerID := uint(10)
+		appSvc := &mockAppService{
+			app: model.Application{
+				AppID:   "attacker-app",
+				Name:    "Attacker App",
+				OwnerID: &ownerID,
+				Theme: &model.ApplicationTheme{
+					LogoURL: victimURL, // Incluso si en BD existiera referencia cruzada previa
+				},
+			},
+		}
+
+		ctrl := &ApplicationController{
+			AppService:     appSvc,
+			StorageService: storageSvc,
+		}
+
+		r := gin.New()
+		r.POST("/admin/apps/:id/branding", func(c *gin.Context) {
+			c.Set("user_id", ownerID)
+			c.Set("is_root", false)
+			ctrl.PostAppBranding(c)
+		})
+		r.POST("/admin/apps/:id/branding/reset", func(c *gin.Context) {
+			c.Set("user_id", ownerID)
+			c.Set("is_root", false)
+			ctrl.PostAppThemeReset(c)
+		})
+
+		// 1. Intentar setear el logo de victim-app manualmente en PostAppBranding
+		form := url.Values{}
+		form.Set("logo_url", victimURL)
+		w1 := httptest.NewRecorder()
+		req1, _ := http.NewRequest(http.MethodPost, "/admin/apps/attacker-app/branding", strings.NewReader(form.Encode()))
+		req1.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.ServeHTTP(w1, req1)
+
+		if appSvc.app.Theme != nil && appSvc.app.Theme.LogoURL == victimURL {
+			t.Fatalf("no se debe permitir persistir un asset local perteneciente a otro tenant")
+		}
+
+		// 2. Hacer reset y comprobar que el archivo físico de victim-app sigue intacto
+		appSvc.app.Theme = &model.ApplicationTheme{LogoURL: victimURL}
+		w2 := httptest.NewRecorder()
+		req2, _ := http.NewRequest(http.MethodPost, "/admin/apps/attacker-app/branding/reset", nil)
+		r.ServeHTTP(w2, req2)
+
+		// Intentar subir/borrar verificando que el archivo de victim-app no fue eliminado
+		if err := storageSvc.Delete(req2.Context(), "/non-existent"); err != nil {
+			t.Fatalf("error inesperado: %v", err)
+		}
+		// Si volvemos a borrar victimURL explícitamente, verificamos en disco antes:
+		victimRel := strings.TrimPrefix(victimURL, "/static/uploads/")
+		victimFullPath := filepath.Join(tempDir, filepath.FromSlash(victimRel))
+		if _, statErr := os.Stat(victimFullPath); statErr != nil {
+			t.Fatalf("el archivo de otro tenant fue eliminado indebidamente (%s): %v", victimFullPath, statErr)
 		}
 	})
 

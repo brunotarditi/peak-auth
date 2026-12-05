@@ -59,6 +59,7 @@ func (s *setupService) CreateRootUser(email, password, token string) (model.User
 		return model.User{}, err
 	}
 	err = s.txManager.WithinTransaction(func(tx repo.TxRepository) error {
+		_ = repo.SetTransactionActor(tx, email)
 		rootApp := model.Application{Name: "Peak Auth", AppID: util.AppIdPeakAuth, IsActive: true}
 		rootRole := model.Role{Name: "ROOT", IsDefault: true}
 		ownerRole := model.Role{Name: "OWNER", IsDefault: true}

@@ -124,6 +124,48 @@ func TestCSRF_PostCrossOriginRejected(t *testing.T) {
 	}
 }
 
+func TestCookieCSRFMiddleware(t *testing.T) {
+	r := gin.New()
+	r.Use(CookieCSRFMiddleware())
+	r.POST("/api/v1/user/profile", func(c *gin.Context) { c.String(http.StatusOK, "updated") })
+
+	t.Run("Cookie-authenticated POST without CSRF rejected (403)", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/user/profile", nil)
+		req.Host = "auth.example.com"
+		req.AddCookie(&http.Cookie{Name: "admin_token", Value: "cookie-jwt"})
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("se esperaba 403 sin CSRF en auth por cookie, se obtuvo %d", w.Code)
+		}
+	})
+
+	t.Run("Cookie-authenticated POST with valid Origin and X-CSRF-Token passes (200)", func(t *testing.T) {
+		csrf := "csrf-valid-token-123"
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/user/profile", nil)
+		req.Host = "auth.example.com"
+		req.Header.Set("Origin", "https://auth.example.com")
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.AddCookie(&http.Cookie{Name: "admin_token", Value: "cookie-jwt"})
+		req.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("se esperaba 200 con CSRF válido, se obtuvo %d: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("Stateless Bearer POST bypasses cookie CSRF check (200)", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/user/profile", nil)
+		req.Header.Set("Authorization", "Bearer stateless-jwt")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("se esperaba 200 para cliente Bearer sin cookie CSRF, se obtuvo %d: %s", w.Code, w.Body.String())
+		}
+	})
+}
+
 func TestCORS_DisallowedOrigin(t *testing.T) {
 	t.Setenv("FRONTEND_URL", "https://app.allowed.com")
 	r := gin.New()
@@ -231,6 +273,15 @@ func TestAuthMiddleware(t *testing.T) {
 			path: "/api/v1/protected",
 			setupRequest: func(req *http.Request) {
 				token, _ := manager.GenerateMFAPendingToken(1, "user@test.com", util.AppIdPeakAuth)
+				req.Header.Set("Authorization", "Bearer "+token)
+			},
+			expectedStatus: http.StatusForbidden,
+		},
+		{
+			name: "Token de sesión SSO rechazado en API/Admin (aislamiento SEC-05)",
+			path: "/api/v1/protected",
+			setupRequest: func(req *http.Request) {
+				token, _ := manager.GenerateSSOSessionToken(1, "user@test.com", time.Hour, true, 0)
 				req.Header.Set("Authorization", "Bearer "+token)
 			},
 			expectedStatus: http.StatusForbidden,

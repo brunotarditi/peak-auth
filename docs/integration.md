@@ -1,6 +1,6 @@
 # Guía de Integración de Peak Auth
 
-**Peak Auth** es un Proveedor de Identidad (IdP) y servidor Single Sign-On (SSO) basado en el estándar **OAuth 2.0 con PKCE** y **JWT Asimétricos (RSA-256)** con descubrimiento OIDC vía JWKS.
+**Peak Auth** es un Proveedor de Identidad (IdP) y servidor Single Sign-On (SSO) basado en el estándar **OAuth 2.0 con PKCE** y **JWT asimétricos (RS256)** con descubrimiento OIDC vía JWKS.
 
 Esta guía explica cómo integrar aplicaciones frontend (Angular, React, Vue, móvil) y backend (Go, Node.js/Express, Next.js) de forma rápida y segura.
 
@@ -21,7 +21,7 @@ Usuario en Frontend (Angular, React, Web)
    ├─ 3. Envía Code + Code Verifier a su Backend ──────► Backend de tu Aplicación
                                                              │
                                                              ├─ 4. Canjea Code por Token en Peak Auth (/oauth/token)
-                                                             ├─ 5. Recibe Access Token (JWT) + Refresh Token
+                                                             ├─ 5. Recibe Access Token (JWT)
                                                              └─ 6. Valida firma offline vía JWKS (sin archivos PEM manuales)
 ```
 
@@ -33,15 +33,17 @@ Usuario en Frontend (Angular, React, Web)
 2. Ve a **Aplicaciones** ➔ **Nueva Aplicación**.
 3. Configura:
    - **Nombre:** Ej. `App prueba`
-   - **App ID (Client ID):** Ej. `app-prueba`
+   - **App ID (Client ID):** Se genera a partir del nombre de la aplicación.
    - **URI de Redirección:** Ej. `http://localhost:3000/callback` (donde vuelve tu frontend tras autenticarse).
-4. El sistema generará el `client_id` y su `client_secret`.
+4. El sistema genera el `client_id` y un `client_secret`, que se muestra una sola vez. No incluyas el secreto en una SPA o aplicación móvil.
 
 ---
 
 ## Paso 2: Flujo de Autorización Frontend (OAuth 2.0 + PKCE)
 
 Para aplicaciones frontend (SPAs o móviles), se debe utilizar PKCE con método `S256` para evitar la interceptación de códigos de autorización.
+
+Los clientes públicos deben canjear el código usando `client_id`, `redirect_uri` y `code_verifier`, sin `client_secret`. Reserva el secreto para clientes confidenciales con almacenamiento seguro en backend.
 
 ### 1. Generar PKCE (`code_verifier` y `code_challenge`)
 - `code_verifier`: Cadena aleatoria segura de 43 a 128 caracteres.

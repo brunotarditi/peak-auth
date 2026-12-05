@@ -1,12 +1,12 @@
 # 🏔️ Peak Auth - Sistema de Autenticación SSO & Proveedor de Identidad (IdP)
 
-![Go Version](https://img.shields.io/badge/go-1.27.0-blue.svg)
+![Go Version](https://img.shields.io/badge/go-1.27.4-blue.svg)
 ![Gin Framework](https://img.shields.io/badge/gin-v1.12.0-blue.svg)
 ![PostgreSQL](https://img.shields.io/badge/postgresql-16--alpine-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 ![Security](https://img.shields.io/badge/security-hardened-success.svg)
 
-**Peak Auth** es un proveedor de identidad (IdP) y servidor de autenticación Single Sign-On (SSO) empresarial desarrollado en **Go**. Permite que múltiples aplicaciones web, móviles y microservicios se autentiquen de forma centralizada mediante el estándar **OAuth 2.0 con PKCE** y **JWT asimétricos (RSA-256)**, con verificación offline ultrarrápida vía JWKS y seguridad integral respaldada por **MFA multi-modal (TOTP + WebAuthn/Passkeys)**, Social Login federado (Google & GitHub) y almacenamiento desacoplado de perfiles (Local y Cloudflare R2 / AWS S3).
+**Peak Auth** es un proveedor de identidad (IdP) y servidor de autenticación Single Sign-On (SSO) empresarial desarrollado en **Go**. Permite que múltiples aplicaciones web, móviles y microservicios se autentiquen de forma centralizada mediante el estándar **OAuth 2.0 con PKCE** y **JWT asimétricos (RS256)**, con verificación offline ultrarrápida vía JWKS y seguridad integral respaldada por **MFA multi-modal (TOTP + WebAuthn/Passkeys)**, Social Login federado (Google & GitHub) y almacenamiento desacoplado de perfiles (Local y Cloudflare R2 / AWS S3).
 
 ---
 
@@ -15,10 +15,11 @@
 - 🔐 **Autenticación Centralizada (SSO)**: Inicio de sesión único con cookie de sesión segura (`peak_session`) compartida entre tus aplicaciones cliente.
 - ⚡ **OAuth 2.0 + PKCE (RFC 7636)**: Flujo de autorización estándar (`authorization_code`) con soporte estricto para Proof Key for Code Exchange (S256), protegiendo SPAs, apps móviles y clientes web contra intercepción de códigos.
 - 🤖 **OAuth 2.0 Client Credentials Grant (RFC 6749)**: Autenticación Machine-to-Machine (M2M) segura para microservicios, daemons, workers y APIs backend sin interacción de usuario.
-- 🔍 **Token Introspection (RFC 7662)**: Endpoint `/oauth/introspect` para que API gateways y microservicios consulten el estado y los metadatos de tokens en tiempo real.
-- 🔑 **JWT Asimétricos (RSA-256) & OIDC Discovery**: 
+- 🔍 **Token Introspection (RFC 7662)**: Endpoint autenticado `POST /api/v1/introspect` para que aplicaciones y gateways consulten el estado actual de un token.
+- 🔑 **JWT Asimétricos (RS256) & OpenID Connect (OIDC)**:
   - Firma con clave privada RSA en el servidor y verificación offline con clave pública en clientes.
   - Endpoint de descubrimiento estándar `GET /.well-known/openid-configuration`.
+  - Endpoint OIDC UserInfo `GET/POST /oauth/userinfo` y emisión opcional de `id_token` firmado (`at_hash` + `nonce`) cuando `scope` incluye `openid`.
   - Endpoint público de claves `GET /.well-known/jwks.json` con cache y CORS habilitado.
   - Validación estricta de audiencia (`aud`) para impedir que un token emitido para una app sea reutilizado en otra.
 - 🛡️ **MFA Multi-Factor Multi-Modal**:
@@ -49,6 +50,7 @@
   - **Mitigación de Timing Attacks**: Hashes de relleno (dummy bcrypt) para mantener tiempo de respuesta constante ante usuarios inexistentes.
   - **Protección CSRF**: Tokens de doble submit cookie en formularios administrativos y flujos interactivos.
   - **Rate Limiting por IP (In-Memory)**: Limitadores de tasa en memoria (`sync.Mutex`) para endpoints sensibles en entornos mono-instancia.
+  - **Cloudflare Turnstile opcional**: Validación en servidor para los formularios web públicos de inicio de sesión y registro cuando se configuran sus claves.
   - **Observabilidad y Health Probes**: Endpoints estándar `/health` (Liveness) y `/ready` (Readiness con ping activo a PostgreSQL y validación de claves JWT).
   - **Trazabilidad y Correlation ID**: Propagación automática de cabeceras `X-Request-ID` y logging estructurado mediante `log/slog` nativo de Go.
 - 🎨 **Frontend 100% CSS Vanilla Semántico**: Interfaz moderna, responsiva, con temas Light/Dark nativos mediante tokens en `web/static/css/variables.css`. Cero dependencias de Tailwind CSS ni procesos pesados de compilación.
@@ -59,13 +61,13 @@
 
 | Componente | Tecnología | Versión |
 | :--- | :--- | :--- |
-| **Lenguaje** | Go | **1.27.0** (toolchain `go1.27.0`) |
+| **Lenguaje** | Go | **1.27.4** (toolchain `go1.27.4`) |
 | **Web Framework** | Gin Web Framework | `v1.12.0` |
 | **ORM** | GORM | `v1.31.2` |
 | **Base de Datos** | PostgreSQL (Driver pgx) | `16-alpine` |
-| **JWT** | `golang-jwt/jwt/v5` (RSA-256) | `v5.3.1` |
-| **Criptografía / MFA** | `go-webauthn/webauthn`, `pquerna/otp`, `golang.org/x/crypto` | Última |
-| **Almacenamiento** | AWS SDK Go v2 (S3 / R2), Local Storage | `v1.30+` |
+| **JWT** | `golang-jwt/jwt/v5` (RS256) | `v5.3.1` |
+| **Criptografía / MFA** | `go-webauthn/webauthn`, `pquerna/otp`, `golang.org/x/crypto` | `v0.17.4`, `v1.5.0`, `v0.58.0` |
+| **Almacenamiento** | AWS SDK for Go v2 (S3 / R2), Local Storage | Core `v1.47.1`, S3 `v1.114.0` |
 | **Email Service** | Resend Go SDK | `v2.28.0` |
 | **Frontend UI** | HTML5 + CSS Vanilla Semántico (Light/Dark) | Nativo |
 | **Contenedor** | Docker Multi-Stage (Google Distroless nonroot) | Debian 12 |
@@ -119,7 +121,7 @@ peak-auth/
 
 ### Requisitos Previos
 
-- **Go 1.27.0+**
+- **Go 1.27.4** (versión indicada en `go.mod`)
 - **PostgreSQL 16+**
 - **OpenSSL** (para la generación de claves RSA y clave AES de MFA)
 
@@ -143,6 +145,8 @@ openssl rsa -in jwt_private.pem -pubout -out jwt_public.pem
 ```
 
 > ⚠️ **Seguridad**: `jwt_private.pem` jamás debe exponerse ni compartirse con las aplicaciones cliente. Solo Peak Auth la requiere para firmar tokens.
+
+La aplicación lee la clave privada desde `JWT_PRIVATE_KEY` como contenido PEM (puedes representar los saltos de línea como `\n`). Configúrala en `.env` para desarrollo o inyéctala en el entorno de ejecución en producción; el contenedor no copia los archivos PEM del repositorio.
 
 #### B. Clave de cifrado AES-256 para secretos MFA
 Genera una clave aleatoria de 32 bytes en formato Base64:
@@ -169,10 +173,10 @@ DB_PORT=5432
 DB_USER=postgres
 DB_PASSWORD=tu_password
 DB_NAME=peak_auth
-DB_SSLMODE=disable              # disable en dev | require en prod
+DB_SSLMODE=disable              # disable en dev | require o verify-full en prod
 
 # === Servidor y URLs ===
-ENV=development                 # development | production (habilita cookies Secure y HTTPS)
+ENV=development                 # production habilita cookies Secure y configuración de producción
 PORT=8080                       # Puerto de escucha del servidor
 APP_BASE_URL=http://localhost:8080 # URL pública base de Peak Auth
 FRONTEND_URL=http://localhost:3000 # Orígenes permitidos CORS para la API
@@ -181,6 +185,7 @@ FRONTEND_URL=http://localhost:3000 # Orígenes permitidos CORS para la API
 MFA_ENCRYPTION_KEY=tu_clave_base64_de_32_bytes_generada_con_openssl
 
 # === Claves JWT Asimétricas ===
+JWT_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
 JWT_ISSUER=peak-auth
 JWT_KEY_ID=peak-auth-key-1
 
@@ -190,20 +195,28 @@ RESEND_API_KEY=re_tu_api_key    # Requerido si EMAIL_PROVIDER=RESEND
 EMAIL_FROM=Peak Auth <no-reply@tudominio.com>
 
 # === Almacenamiento de Archivos (Avatares y Perfiles) ===
-STORAGE_DRIVER=local            # local | s3
-# Si STORAGE_DRIVER=s3 (Cloudflare R2 o AWS S3):
+STORAGE_DRIVER=local            # local | r2 | s3
+# Para STORAGE_DRIVER=r2 o s3:
 # R2_ACCOUNT_ID=tu_account_id
-# R2_BUCKET=tu_bucket_name
+# R2_BUCKET_NAME=tu_bucket_name
 # R2_ACCESS_KEY_ID=tu_access_key
 # R2_SECRET_ACCESS_KEY=tu_secret_key
-# R2_PUBLIC_URL=https://pub-xxxx.r2.dev
+# R2_PUBLIC_URL=https://assets.tudominio.com
 
 # === Social Login / Identity Brokering (Opcional) ===
 # GOOGLE_CLIENT_ID=tu_google_client_id
 # GOOGLE_CLIENT_SECRET=tu_google_client_secret
 # GITHUB_CLIENT_ID=tu_github_client_id
 # GITHUB_CLIENT_SECRET=tu_github_client_secret
+
+# === Cloudflare Turnstile (Opcional) ===
+# TURNSTILE_SITE_KEY=clave_publica
+# TURNSTILE_SECRET_KEY=clave_secreta
 ```
+
+Consulta [.env.example](.env.example) para ver el listado actualizado de variables. En desarrollo, Peak Auth carga `.env`; en producción, proporciona las variables mediante el entorno del proceso, un orquestador, `--env-file` u otro gestor de secretos externo. Infisical es opcional; si lo configuras, usa `INFISICAL_CLIENT_ID`, `INFISICAL_CLIENT_SECRET`, `INFISICAL_URL` y `INFISICAL_PROJECT_ID` o `INFISICAL_PROJECT_SLUG`. `INFISICAL_ENV` selecciona el entorno y, si se omite, su valor predeterminado es `prod`.
+
+Si se configura Infisical en producción y no puede autenticarse o cargar secretos, la aplicación no arranca. No guardes secretos reales en el repositorio. Turnstile queda desactivado si no se configuran ambas claves.
 
 ---
 
@@ -244,7 +257,7 @@ Usuario                     App Cliente                   Peak Auth (IdP)
    │─── 5. Entrega código ──────>│                              │
    │                             │─── 6. Canje de Código ──────>│ (POST /oauth/token)
    │                             │    (code, code_verifier,     │
-   │                             │     client_id, client_secret)│
+   │                             │     client_id; secret opcional)│
    │                             │                              │
    │                             │<── 7. Retorna JWT Asimétrico │
    │<── 8. Sesión iniciada ──────│
@@ -262,21 +275,23 @@ Content-Type: application/x-www-form-urlencoded
 
 grant_type=authorization_code
 &client_id=TU_CLIENT_ID
-&client_secret=TU_CLIENT_SECRET
 &code=CODIGO_RECIBIDO
 &redirect_uri=https://tu-app.com/callback
 &code_verifier=VERIFICADOR_ORIGINAL_PKCE
 ```
 
-**Respuesta:**
+El parámetro `client_secret` es opcional: omítelo para clientes públicos que usan PKCE y envíalo solo desde un backend confidencial.
+
+**Respuesta actual del endpoint:**
 ```json
 {
   "access_token": "<token_jwt_firmado>",
-  "refresh_token": "<refresh_token_rotativo>",
   "token_type": "Bearer",
   "expires_in": 3600
 }
 ```
+
+El endpoint OAuth de autorización entrega un access token; los refresh tokens rotativos están disponibles en los endpoints de login y renovación de la API v1.
 
 ---
 
@@ -318,12 +333,20 @@ Content-Type: application/json
 
 ---
 
-### 3. Endpoints Estándar OIDC Discovery & JWKS
+### 3. Endpoints Estándar OIDC Discovery, UserInfo & JWKS
 
-Cualquier librería OAuth/OIDC estándar (o los SDKs oficiales) puede autoconfigurarse mediante:
+Cualquier librería OAuth/OIDC estándar (Grafana, Outline, Infisical, NextAuth/Auth.js o los SDKs oficiales) puede autoconfigurarse mediante:
 
 - **OIDC Discovery**: `GET /.well-known/openid-configuration`
+- **OIDC UserInfo**: `GET /oauth/userinfo` (o `POST /oauth/userinfo`) con `Authorization: Bearer <access_token>`
 - **Claves Públicas JWKS**: `GET /.well-known/jwks.json`
+- **ID Token OIDC**: Si la solicitud a `/oauth/authorize` incluye `scope=openid` (ej. `scope=openid profile email`), `POST /oauth/token` devuelve además `id_token` firmado con RS256, `at_hash` y `nonce`.
+
+---
+
+### 4. Webhooks de Eventos Firmados (HMAC-SHA256)
+
+Si configuras `WEBHOOK_URL` y `WEBHOOK_SECRET`, Peak Auth enviará notificaciones HTTP `POST` asíncronas para eventos clave de ciclo de vida (`user.created`, `user.revoked`, `app.secret.rotated`) firmadas en `X-PeakAuth-Signature: sha256=<hex>` calculando `HMAC-SHA256(WEBHOOK_SECRET, X-PeakAuth-Timestamp + "." + rawBody)`.
 
 ---
 
@@ -439,7 +462,27 @@ Peak Auth cuenta con secciones públicas de cumplimiento normativo integradas:
 
 ---
 
-## 🐳 Despliegue con Docker
+## 🐳 Despliegue Self-Hosted con Docker
+
+### Inicio rápido en 2 minutos (Docker Compose)
+
+El repositorio incluye un archivo genérico [`docker-compose.quickstart.yml`](docker-compose.quickstart.yml) con **Peak Auth + PostgreSQL 16** listo para levantar en cualquier entorno local o servidor propio sin depender de servicios externos:
+
+```bash
+# 1. Generar clave RSA y clave AES de MFA en .env
+openssl genpkey -algorithm RSA -out jwt_private.pem -pkeyopt rsa_keygen_bits:2048
+printf "JWT_PRIVATE_KEY=\"%s\"\nMFA_ENCRYPTION_KEY=\"%s\"\n" \
+  "$(awk 'NF {sub(/\r/, ""); printf "%s\\n",$0;}' jwt_private.pem)" \
+  "$(openssl rand -base64 32)" > .env
+
+# 2. Levantar PostgreSQL 16 + Peak Auth
+docker compose -f docker-compose.quickstart.yml up -d --build
+
+# 3. Obtener el token efímero de instalación inicial y abrir http://localhost:8080/setup
+docker logs peak-auth-server
+```
+
+### Imagen individual (Distroless)
 
 Peak Auth incluye un `Dockerfile` multi-stage ligero y seguro basado en **Google Distroless (`gcr.io/distroless/static-debian12:nonroot`)**: sin shell, sin paquetes innecesarios y ejecutándose con un usuario sin privilegios.
 
@@ -447,32 +490,20 @@ Peak Auth incluye un `Dockerfile` multi-stage ligero y seguro basado en **Google
 # Construir imagen
 docker build -t peak-auth .
 
-# Ejecutar contenedor
-docker run -d -p 8080:8080 \
-  --name peak-auth \
-  -e DB_HOST="postgres-host" \
-  -e DB_PORT="5432" \
-  -e DB_USER="postgres" \
-  -e DB_PASSWORD="tu_password" \
-  -e DB_NAME="peak_auth" \
-  -e DB_SSLMODE="disable" \
-  -e MFA_ENCRYPTION_KEY="tu_clave_base64_de_32_bytes" \
-  -e JWT_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----" \
-  -e JWT_ISSUER="peak-auth" \
-  -e EMAIL_PROVIDER="RESEND" \
-  -e RESEND_API_KEY="re_tu_resend_api_key" \
-  peak-auth
+docker run -d --name peak-auth -p 8080:8080 --env-file .env peak-auth
 ```
+
+El archivo `.env` debe contener las variables que necesite tu instancia. También puedes inyectarlas desde el entorno del proceso, un orquestador o un gestor de secretos externo. Para producción, configura TLS y evita incluir secretos reales en archivos versionados.
 
 ---
 
 ## 🧪 Pruebas Automatizadas
 
-El proyecto cuenta con una amplia suite de pruebas unitarias y de integración:
+El proyecto cuenta con una amplia suite de pruebas unitarias y de integración. Para ejecutar localmente las pruebas que usan base de datos, inicia PostgreSQL 16 y configura `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` y `DB_NAME`.
 
 ```bash
-# Ejecutar todas las pruebas sin caché
-go test -count=1 ./...
+# Ejecutar las pruebas con detección de condiciones de carrera
+go test -race ./...
 
 # Compilar binario de producción
 go build -v .

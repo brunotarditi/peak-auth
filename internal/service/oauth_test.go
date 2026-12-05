@@ -237,6 +237,14 @@ func TestOAuth_ValidateClientRedirect_Security(t *testing.T) {
 	if err := svc.ValidateClientRedirect("valid-web", "https://web.example.com/other"); err == nil {
 		t.Fatalf("se esperaba error por discordancia de redirect_uri")
 	}
+
+	// SEC-06: PKCE plain y método vacío deben ser rechazados cuando se envía code_challenge
+	if _, err := svc.GenerateAuthorizationCode(1, "valid-web", "https://web.example.com/callback", "challenge-value", "plain", true); err == nil {
+		t.Fatalf("se esperaba rechazo para code_challenge_method=plain")
+	}
+	if _, err := svc.GenerateAuthorizationCode(1, "valid-web", "https://web.example.com/callback", "challenge-value", "", true); err == nil {
+		t.Fatalf("se esperaba rechazo cuando falta code_challenge_method con code_challenge presente")
+	}
 }
 
 

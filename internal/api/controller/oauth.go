@@ -10,6 +10,7 @@ import (
 	"peak-auth/internal/auth"
 	"peak-auth/internal/service"
 	"peak-auth/internal/util"
+	"peak-auth/internal/webhook"
 	"strings"
 	"time"
 
@@ -53,7 +54,7 @@ func (c *OAuthController) AuthorizeEndpoint(ctx *gin.Context) {
 	var claims *auth.CustomClaims
 
 	if err == nil && cookie != "" {
-		claims, err = c.TokenManager.VerifyTokenForApp(cookie, util.AppIdPeakAuth)
+		claims, err = c.TokenManager.VerifySSOSessionToken(cookie)
 	}
 
 	if err != nil || claims == nil {
@@ -141,9 +142,18 @@ func (c *OAuthController) AuthorizeEndpoint(ctx *gin.Context) {
 		return
 	}
 
-	// 2. Generar Authorization Code (con soporte PKCE)
+	// 2. Generar Authorization Code (con soporte PKCE y OIDC scope/nonce)
 	mfaCompleted := claims.MfaVerified
-	code, err := c.OAuthService.GenerateAuthorizationCode(userID, clientID, redirectURI, codeChallenge, codeChallengeMethod, mfaCompleted)
+	code, err := c.OAuthService.GenerateAuthorizationCodeWithOIDC(
+		userID,
+		clientID,
+		redirectURI,
+		codeChallenge,
+		codeChallengeMethod,
+		ctx.Query("scope"),
+		ctx.Query("nonce"),
+		mfaCompleted,
+	)
 	if err != nil {
 		// Por seguridad, si el redirectURI no es válido según BD, no redirigir
 		if err.Error() == "redirect_uri no coincide con la registrada" {
@@ -218,11 +228,13 @@ func (c *OAuthController) TokenEndpoint(ctx *gin.Context) {
 		}
 
 		// Intercambiar código por Token validando client, secret, redirect_uri y PKCE code_verifier
-		userID, mfaCompleted, err := c.OAuthService.ExchangeCodeForToken(req.ClientID, req.ClientSecret, req.Code, req.RedirectURI, req.CodeVerifier)
+		exchanged, err := c.OAuthService.ExchangeCodeForTokenWithOIDC(req.ClientID, req.ClientSecret, req.Code, req.RedirectURI, req.CodeVerifier)
 		if err != nil {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": err.Error()})
 			return
 		}
+		userID := exchanged.UserID
+		mfaCompleted := exchanged.MfaCompleted
 
 		// El token final se genera emulando un login completo (incluyendo roles para ese client_id)
 		// Para ello utilizamos CompleteLoginWithMfa (que simplemente expide un token JWT para el usuario en la app)
@@ -233,12 +245,32 @@ func (c *OAuthController) TokenEndpoint(ctx *gin.Context) {
 			return
 		}
 
-		// OAuth2 response standard
-		ctx.JSON(http.StatusOK, gin.H{
+		tokenPayload := gin.H{
 			"access_token": response.AccessToken,
 			"token_type":   "Bearer",
 			"expires_in":   response.ExpiresIn,
-		})
+		}
+
+		effectiveScope := strings.TrimSpace(exchanged.Scope)
+		if effectiveScope == "" {
+			effectiveScope = strings.TrimSpace(req.Scope)
+		}
+		if effectiveScope != "" {
+			tokenPayload["scope"] = effectiveScope
+		}
+
+		// Emisión opcional de id_token conforme a OpenID Connect Core 1.0 cuando scope incluye "openid"
+		if hasOIDCScope(effectiveScope, "openid") && c.TokenManager != nil {
+			idToken, idErr := c.buildOIDCIDToken(userID, req.ClientID, response.AccessToken, response.ExpiresIn, mfaCompleted, exchanged.Nonce)
+			if idErr != nil {
+				log.Printf("⚠️ [OAuth Token] Error al generar id_token para usuario %d en app %s: %v", userID, req.ClientID, idErr)
+				ctx.JSON(http.StatusInternalServerError, gin.H{"error": "server_error", "error_description": "Error al generar id_token"})
+				return
+			}
+			tokenPayload["id_token"] = idToken
+		}
+
+		ctx.JSON(http.StatusOK, tokenPayload)
 
 	case "client_credentials":
 		if req.ClientID == "" || req.ClientSecret == "" {
@@ -284,6 +316,157 @@ func (c *OAuthController) TokenEndpoint(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "unsupported_grant_type"})
 		return
 	}
+}
+
+func hasOIDCScope(scopeStr, target string) bool {
+	for _, s := range strings.Fields(scopeStr) {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *OAuthController) buildOIDCIDToken(userID uint, clientID, accessToken string, expiresIn int, mfaCompleted bool, nonce string) (string, error) {
+	duration := time.Duration(expiresIn) * time.Second
+	if duration <= 0 {
+		duration = time.Hour
+	}
+
+	username := ""
+	authzVersion := uint(0)
+	var profile *auth.TokenProfile
+
+	if parsedClaims, err := c.TokenManager.VerifyToken(accessToken); err == nil && parsedClaims != nil {
+		username = parsedClaims.Username
+		authzVersion = parsedClaims.AuthzVersion
+		profile = &auth.TokenProfile{
+			Email:   parsedClaims.Email,
+			Name:    parsedClaims.Name,
+			Picture: parsedClaims.Picture,
+		}
+	}
+
+	if c.UserService != nil {
+		if user, err := c.UserService.FindVerifiedUserByID(userID); err == nil && user != nil {
+			username = user.Email
+			authzVersion = user.AuthzVersion
+			fullName := strings.TrimSpace(user.Profile.FirstName + " " + user.Profile.LastName)
+			profile = &auth.TokenProfile{
+				Email:   user.Email,
+				Name:    fullName,
+				Picture: user.Profile.AvatarURL,
+			}
+		}
+	}
+
+	return c.TokenManager.GenerateIDToken(userID, username, clientID, duration, profile, nonce, accessToken, mfaCompleted, authzVersion)
+}
+
+// UserInfoEndpoint implementa OIDC Core 1.0 §5.3 (GET/POST /oauth/userinfo).
+// Valida el Bearer access_token de usuario, comprueba el estado de revocación en tiempo real y retorna los claims OIDC estándar.
+func (c *OAuthController) UserInfoEndpoint(ctx *gin.Context) {
+	ctx.Header("Access-Control-Allow-Origin", "*")
+	ctx.Header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	ctx.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+
+	if ctx.Request.Method == http.MethodOptions {
+		ctx.AbortWithStatus(http.StatusNoContent)
+		return
+	}
+
+	ctx.Header("Cache-Control", "no-store")
+	ctx.Header("Pragma", "no-cache")
+
+	rawToken := ""
+	authHeader := ctx.GetHeader("Authorization")
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		rawToken = strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+	} else if ctx.Request.Method == http.MethodPost {
+		rawToken = strings.TrimSpace(ctx.PostForm("access_token"))
+	}
+
+	if rawToken == "" || c.TokenManager == nil {
+		ctx.Header("WWW-Authenticate", `Bearer error="invalid_token", error_description="Access token requerido"`)
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_token", "error_description": "Access token requerido"})
+		return
+	}
+
+	claims, err := c.TokenManager.VerifyToken(rawToken)
+	if err != nil || claims == nil || claims.TokenType != "access" || claims.GrantType == "client_credentials" {
+		ctx.Header("WWW-Authenticate", `Bearer error="invalid_token", error_description="Access token inválido o expirado"`)
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_token", "error_description": "Access token inválido o expirado"})
+		return
+	}
+
+	userID, err := parseUserIDFromSubject(claims.Subject)
+	if err != nil {
+		ctx.Header("WWW-Authenticate", `Bearer error="invalid_token", error_description="Subject de usuario inválido"`)
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_token", "error_description": "Subject de usuario inválido"})
+		return
+	}
+
+	email := claims.Email
+	if email == "" {
+		email = claims.Username
+	}
+	fullName := claims.Name
+	givenName := ""
+	familyName := ""
+	picture := claims.Picture
+
+	if c.UserService != nil {
+		user, uErr := c.UserService.FindVerifiedUserByID(userID)
+		if uErr != nil || user == nil || !user.IsActive || !user.IsVerified {
+			ctx.Header("WWW-Authenticate", `Bearer error="invalid_token", error_description="Cuenta de usuario inactiva o revocada"`)
+			ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_token", "error_description": "Cuenta de usuario inactiva o revocada"})
+			return
+		}
+		if user.PasswordChangedAt != nil && claims.IssuedAt != nil && claims.IssuedAt.Time.Before(*user.PasswordChangedAt) {
+			ctx.Header("WWW-Authenticate", `Bearer error="invalid_token", error_description="Sesión invalidada por cambio de contraseña"`)
+			ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_token", "error_description": "Sesión invalidada por cambio de contraseña"})
+			return
+		}
+		if claims.AuthzVersion != user.AuthzVersion {
+			ctx.Header("WWW-Authenticate", `Bearer error="invalid_token", error_description="Sesión revocada"`)
+			ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_token", "error_description": "Sesión revocada"})
+			return
+		}
+		if user.Email != "" {
+			email = user.Email
+		}
+		givenName = strings.TrimSpace(user.Profile.FirstName)
+		familyName = strings.TrimSpace(user.Profile.LastName)
+		if joined := strings.TrimSpace(givenName + " " + familyName); joined != "" {
+			fullName = joined
+		}
+		if user.Profile.AvatarURL != "" {
+			picture = user.Profile.AvatarURL
+		}
+	}
+
+	resp := gin.H{
+		"sub":                claims.Subject,
+		"email":              email,
+		"email_verified":     true,
+		"preferred_username": email,
+		"aud":                claims.AppID,
+		"roles":              claims.Roles,
+	}
+	if fullName != "" {
+		resp["name"] = fullName
+	}
+	if givenName != "" {
+		resp["given_name"] = givenName
+	}
+	if familyName != "" {
+		resp["family_name"] = familyName
+	}
+	if picture != "" {
+		resp["picture"] = picture
+	}
+
+	ctx.JSON(http.StatusOK, resp)
 }
 
 func (c *OAuthController) getThemeData(clientID string) gin.H {
@@ -370,6 +553,8 @@ func (c *OAuthController) GetPublicLogin(ctx *gin.Context) {
 		"State":               state,
 		"CodeChallenge":       codeChallenge,
 		"CodeChallengeMethod": codeChallengeMethod,
+		"Scope":               ctx.Query("scope"),
+		"Nonce":               ctx.Query("nonce"),
 		"CSRFToken":           csrf,
 		"Error":               ctx.Query("error"),
 		"AllowRegistration":   c.isRegistrationAllowed(clientID),
@@ -422,6 +607,8 @@ func (c *OAuthController) GetPublicRegister(ctx *gin.Context) {
 		"State":               state,
 		"CodeChallenge":       codeChallenge,
 		"CodeChallengeMethod": codeChallengeMethod,
+		"Scope":               ctx.Query("scope"),
+		"Nonce":               ctx.Query("nonce"),
 		"CSRFToken":           csrf,
 		"Error":               ctx.Query("error"),
 	}
@@ -515,6 +702,12 @@ func (c *OAuthController) PostPublicRegister(ctx *gin.Context) {
 	}
 
 	// Si no requiere verificación, iniciamos sesión automáticamente y completamos el flujo OAuth hacia la app cliente
+	webhook.Emit(webhook.EventUserCreated, user.Email, map[string]interface{}{
+		"user_id": user.ID,
+		"email":   user.Email,
+		"app_id":  clientID,
+		"source":  "oauth_register",
+	})
 	if user.IsVerified {
 		if err := c.setSSOSessionCookie(ctx, user.ID, user.Email, false, user.AuthzVersion); err != nil {
 			c.renderError(ctx, http.StatusInternalServerError, "Error de Servidor", "No se pudo generar la sesión SSO.")
@@ -539,6 +732,8 @@ func (c *OAuthController) PostPublicRegister(ctx *gin.Context) {
 		"State":               state,
 		"CodeChallenge":       codeChallenge,
 		"CodeChallengeMethod": codeChallengeMethod,
+		"Scope":               ctx.Query("scope"),
+		"Nonce":               ctx.Query("nonce"),
 		"CSRFToken":           csrf,
 		"Success":             true,
 		"RequireVerification": true,
@@ -669,6 +864,12 @@ func (c *OAuthController) PostPublicLogin(ctx *gin.Context) {
 	if codeChallenge != "" {
 		authURL += fmt.Sprintf("&code_challenge=%s&code_challenge_method=%s",
 			url.QueryEscape(codeChallenge), url.QueryEscape(codeChallengeMethod))
+	}
+	if scope := ctx.PostForm("scope"); scope != "" {
+		authURL += "&scope=" + url.QueryEscape(scope)
+	}
+	if nonce := ctx.PostForm("nonce"); nonce != "" {
+		authURL += "&nonce=" + url.QueryEscape(nonce)
 	}
 	ctx.Redirect(http.StatusSeeOther, authURL)
 }
@@ -1193,7 +1394,7 @@ func (c *OAuthController) setSSOSessionCookie(ctx *gin.Context, userID uint, use
 		}
 	}
 
-	ssoJWT, err := c.TokenManager.GenerateToken(userID, username, util.AppIdPeakAuth, []string{"SSO_SESSION"}, duration, mfaVerified, authzVersion)
+	ssoJWT, err := c.TokenManager.GenerateSSOSessionToken(userID, username, duration, mfaVerified, authzVersion)
 	if err != nil {
 		return fmt.Errorf("no se pudo generar la sesión SSO: %w", err)
 	}
@@ -1287,7 +1488,7 @@ func (c *OAuthController) GetConsentPage(ctx *gin.Context) {
 		return
 	}
 
-	claims, err := c.TokenManager.VerifyTokenForApp(cookie, util.AppIdPeakAuth)
+	claims, err := c.TokenManager.VerifySSOSessionToken(cookie)
 	if err != nil || claims == nil {
 		c.redirectToOAuthLogin(ctx, "/oauth/login", clientID, redirectURI, state, codeChallenge, codeChallengeMethod)
 		return
@@ -1303,6 +1504,8 @@ func (c *OAuthController) GetConsentPage(ctx *gin.Context) {
 		"State":               state,
 		"CodeChallenge":       codeChallenge,
 		"CodeChallengeMethod": codeChallengeMethod,
+		"Scope":               ctx.Query("scope"),
+		"Nonce":               ctx.Query("nonce"),
 		"CSRFToken":           csrf,
 		"UserEmail":           claims.Username,
 	}
@@ -1338,7 +1541,7 @@ func (c *OAuthController) PostConsentApprove(ctx *gin.Context) {
 		return
 	}
 
-	claims, err := c.TokenManager.VerifyTokenForApp(cookie, util.AppIdPeakAuth)
+	claims, err := c.TokenManager.VerifySSOSessionToken(cookie)
 	if err != nil || claims == nil {
 		c.redirectToOAuthLogin(ctx, "/oauth/login", clientID, redirectURI, state, codeChallenge, codeChallengeMethod)
 		return
@@ -1366,6 +1569,12 @@ func (c *OAuthController) PostConsentApprove(ctx *gin.Context) {
 	if codeChallenge != "" {
 		query.Set("code_challenge", codeChallenge)
 		query.Set("code_challenge_method", codeChallengeMethod)
+	}
+	if scope := ctx.PostForm("scope"); scope != "" {
+		query.Set("scope", scope)
+	}
+	if nonce := ctx.PostForm("nonce"); nonce != "" {
+		query.Set("nonce", nonce)
 	}
 	authURL.RawQuery = query.Encode()
 	ctx.Redirect(http.StatusFound, authURL.String())
@@ -1407,6 +1616,12 @@ func (c *OAuthController) redirectToConsentPage(ctx *gin.Context, clientID, redi
 		query.Set("code_challenge", codeChallenge)
 		query.Set("code_challenge_method", codeChallengeMethod)
 	}
+	if scope := ctx.Query("scope"); scope != "" {
+		query.Set("scope", scope)
+	}
+	if nonce := ctx.Query("nonce"); nonce != "" {
+		query.Set("nonce", nonce)
+	}
 	redirectURL.RawQuery = query.Encode()
 	ctx.Redirect(http.StatusFound, redirectURL.String())
 }
@@ -1421,6 +1636,12 @@ func (c *OAuthController) redirectToOAuthLogin(ctx *gin.Context, path, clientID,
 	if codeChallenge != "" {
 		query.Set("code_challenge", codeChallenge)
 		query.Set("code_challenge_method", codeChallengeMethod)
+	}
+	if scope := ctx.Query("scope"); scope != "" {
+		query.Set("scope", scope)
+	}
+	if nonce := ctx.Query("nonce"); nonce != "" {
+		query.Set("nonce", nonce)
 	}
 	redirectURL.RawQuery = query.Encode()
 	ctx.Redirect(http.StatusFound, redirectURL.String())

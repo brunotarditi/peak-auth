@@ -267,7 +267,7 @@ func (c *SessionController) PostUpdateProfile(ctx *gin.Context) {
 	// Soporte para subida directa de archivo de imagen desde el formulario
 	if file, header, err := ctx.Request.FormFile("avatar_file"); err == nil && file != nil && c.StorageService != nil {
 		defer file.Close()
-		uploadedURL, uploadErr := c.StorageService.Upload(ctx.Request.Context(), file, header.Filename, storage.FolderAvatars)
+		uploadedURL, uploadErr := c.StorageService.Upload(ctx.Request.Context(), file, header.Filename, storage.ScopedFolder(storage.FolderAvatars, fmt.Sprint(userID)))
 		if uploadErr != nil {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": uploadErr.Error()})
 			return
