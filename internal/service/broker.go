@@ -263,16 +263,21 @@ func (s *brokerService) resolveOrCreateUser(profile *broker.BrokerProfile, app *
 	// A. Buscar identidad social existente
 	identity, err := s.identityRepo.FindByProviderAndUID(profile.Provider, profile.ProviderUserID)
 	if err == nil && identity != nil {
-		if err := s.identityRepo.UpdateLastLogin(identity.ID); err != nil {
-			return nil, fmt.Errorf("error actualizando último acceso de identidad: %w", err)
-		}
 		user, uerr := s.userRepo.FindById(identity.UserID)
 		if uerr != nil {
 			return nil, fmt.Errorf("error cargando usuario asociado: %w", uerr)
 		}
 
+		if !user.IsActive {
+			return nil, errors.New("tu cuenta de usuario se encuentra desactivada")
+		}
+
 		if err := s.ensureUserInApp(user.ID, app); err != nil {
 			return nil, err
+		}
+
+		if err := s.identityRepo.UpdateLastLogin(identity.ID); err != nil {
+			return nil, fmt.Errorf("error actualizando último acceso de identidad: %w", err)
 		}
 
 		// Actualizar avatar si el usuario no tenía uno propio y el proveedor aporta uno
@@ -288,6 +293,14 @@ func (s *brokerService) resolveOrCreateUser(profile *broker.BrokerProfile, app *
 	existingUser, err := s.userRepo.FindByEmail(profile.Email)
 	if err == nil {
 		// B.1. Vincular la nueva identidad al usuario existente (Account Linking)
+		if !existingUser.IsActive {
+			return nil, errors.New("tu cuenta de usuario se encuentra desactivada")
+		}
+
+		if err := s.ensureUserInApp(existingUser.ID, app); err != nil {
+			return nil, err
+		}
+
 		newIdent := model.UserIdentity{
 			UserID:         existingUser.ID,
 			Provider:       profile.Provider,
@@ -310,10 +323,6 @@ func (s *brokerService) resolveOrCreateUser(profile *broker.BrokerProfile, app *
 		if existingUser.Profile.AvatarURL == "" && profile.AvatarURL != "" {
 			_ = s.userRepo.UpdateAvatar(existingUser.ID, profile.AvatarURL)
 			existingUser.Profile.AvatarURL = profile.AvatarURL
-		}
-
-		if err := s.ensureUserInApp(existingUser.ID, app); err != nil {
-			return nil, err
 		}
 
 		return &existingUser, nil
