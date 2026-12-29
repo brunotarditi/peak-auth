@@ -6,6 +6,7 @@ import (
 	"peak-auth/internal/auth/broker"
 	"peak-auth/internal/store/model"
 	"peak-auth/internal/store/repo"
+	"peak-auth/internal/util"
 	"strings"
 	"testing"
 	"time"
@@ -301,6 +302,220 @@ func TestBrokerService_ProcessCallback_AccountLinking(t *testing.T) {
 	}
 }
 
+func TestBrokerService_ProcessCallback_AccountLinkingRestrictedDoesNotMutateUser(t *testing.T) {
+	for _, mode := range []string{"private", "invite_only"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, identityRepo, userRepo, appRepo, registry, stateSecret := setupBrokerTest(t)
+			uarRepo := &mockUARRepo{belongsToApp: boolPointer(false)}
+			ruleRepo := &mockRuleRepo{rules: []model.ApplicationRules{{
+				Code:  util.REGISTRATION_POLICY,
+				Value: []byte(`{"mode":"` + mode + `"}`),
+			}}}
+			roleRepo := newMockRoleRepo()
+			ruleService := NewApplicationRuleService(ruleRepo, uarRepo, roleRepo, appRepo)
+
+			existingUser := &model.User{
+				Model:      gorm.Model{ID: 42},
+				Email:      "existing@test.com",
+				IsActive:   true,
+				IsVerified: false,
+			}
+			userRepo.users[existingUser.Email] = existingUser
+			appRepo.apps["my-app"] = &model.Application{
+				Model:       gorm.Model{ID: 10},
+				AppID:       "my-app",
+				RedirectURL: "https://my-app.com/callback",
+				IsActive:    true,
+			}
+			registry.Register(&mockBrokerProvider{
+				name: "google",
+				profile: &broker.BrokerProfile{
+					Provider:       "google",
+					ProviderUserID: "google-uid-restricted",
+					Email:          existingUser.Email,
+					AvatarURL:      "https://google.com/avatar.png",
+				},
+			})
+			svc = NewBrokerService(
+				identityRepo,
+				userRepo,
+				roleRepo,
+				uarRepo,
+				appRepo,
+				ruleService,
+				newServiceTestJWTManager(t),
+				registry,
+				stateSecret,
+			)
+			rawState, err := broker.GenerateRelayState(broker.RelayState{
+				ClientID:    "my-app",
+				RedirectURI: "https://my-app.com/callback",
+				State:       "restricted-state",
+			}, stateSecret)
+			if err != nil {
+				t.Fatalf("failed to generate relay state: %v", err)
+			}
+
+			_, err = svc.ProcessCallback(context.Background(), "google", "valid-code", rawState)
+			if err == nil || !strings.Contains(err.Error(), "acceso") {
+				t.Fatalf("expected restricted access error, got %v", err)
+			}
+			if len(identityRepo.identities) != 0 {
+				t.Fatalf("expected no linked identities, got %d", len(identityRepo.identities))
+			}
+			if existingUser.IsVerified {
+				t.Fatal("expected user to remain unverified")
+			}
+			if existingUser.Profile.AvatarURL != "" {
+				t.Fatalf("expected avatar to remain empty, got %q", existingUser.Profile.AvatarURL)
+			}
+			if len(userRepo.updatedColumns) != 0 {
+				t.Fatalf("expected no user column updates, got %#v", userRepo.updatedColumns)
+			}
+			if len(userRepo.updatedAvatars) != 0 {
+				t.Fatalf("expected no avatar updates, got %#v", userRepo.updatedAvatars)
+			}
+		})
+	}
+}
+
+func TestBrokerService_ProcessCallback_InactiveAccountLinkingDoesNotMutateUser(t *testing.T) {
+	svc, identityRepo, userRepo, appRepo, registry, stateSecret := setupBrokerTest(t)
+
+	existingUser := &model.User{
+		Model:      gorm.Model{ID: 42},
+		Email:      "inactive@test.com",
+		IsActive:   false,
+		IsVerified: false,
+	}
+	userRepo.users[existingUser.Email] = existingUser
+	registry.Register(&mockBrokerProvider{
+		name: "github",
+		profile: &broker.BrokerProfile{
+			Provider:       "github",
+			ProviderUserID: "github-uid-inactive-link",
+			Email:          existingUser.Email,
+			AvatarURL:      "https://github.com/avatar.png",
+		},
+	})
+	appRepo.apps["my-app"] = &model.Application{
+		Model:       gorm.Model{ID: 10},
+		AppID:       "my-app",
+		RedirectURL: "https://my-app.com/callback",
+		IsActive:    true,
+	}
+	rawState, err := broker.GenerateRelayState(broker.RelayState{
+		ClientID:    "my-app",
+		RedirectURI: "https://my-app.com/callback",
+	}, stateSecret)
+	if err != nil {
+		t.Fatalf("failed to generate relay state: %v", err)
+	}
+
+	_, err = svc.ProcessCallback(context.Background(), "github", "valid-code", rawState)
+	if err == nil || !strings.Contains(err.Error(), "desactivada") {
+		t.Fatalf("expected deactivated account error, got %v", err)
+	}
+	if len(identityRepo.identities) != 0 {
+		t.Fatalf("expected no linked identities, got %d", len(identityRepo.identities))
+	}
+	if existingUser.IsVerified {
+		t.Fatal("expected user to remain unverified")
+	}
+	if len(userRepo.updatedColumns) != 0 {
+		t.Fatalf("expected no user column updates, got %#v", userRepo.updatedColumns)
+	}
+	if len(userRepo.updatedAvatars) != 0 {
+		t.Fatalf("expected no avatar updates, got %#v", userRepo.updatedAvatars)
+	}
+}
+
+func TestBrokerService_ProcessCallback_ExistingIdentityRequiresActiveUserAndAppAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		active        bool
+		hasAppAccess  bool
+		expectedError string
+	}{
+		{name: "inactive user", active: false, hasAppAccess: true, expectedError: "desactivada"},
+		{name: "restricted app", active: true, hasAppAccess: false, expectedError: "acceso"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, identityRepo, userRepo, appRepo, registry, stateSecret := setupBrokerTest(t)
+			uarRepo := &mockUARRepo{belongsToApp: boolPointer(tc.hasAppAccess)}
+			ruleRepo := &mockRuleRepo{rules: []model.ApplicationRules{{
+				Code:  util.REGISTRATION_POLICY,
+				Value: []byte(`{"mode":"private"}`),
+			}}}
+			roleRepo := newMockRoleRepo()
+			ruleService := NewApplicationRuleService(ruleRepo, uarRepo, roleRepo, appRepo)
+			registry.Register(&mockBrokerProvider{
+				name: "google",
+				profile: &broker.BrokerProfile{
+					Provider:       "google",
+					ProviderUserID: "google-uid-existing",
+					Email:          "linked@test.com",
+					AvatarURL:      "https://google.com/avatar.png",
+				},
+			})
+			userRepo.users["linked@test.com"] = &model.User{
+				Model:    gorm.Model{ID: 42},
+				Email:    "linked@test.com",
+				IsActive: tc.active,
+			}
+			oldLastLogin := time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)
+			identity := &model.UserIdentity{
+				Model:          gorm.Model{ID: 7},
+				UserID:         42,
+				Provider:       "google",
+				ProviderUserID: "google-uid-existing",
+				Email:          "linked@test.com",
+				LastLoginAt:    oldLastLogin,
+			}
+			identityRepo.identities["google:google-uid-existing"] = identity
+			appRepo.apps["my-app"] = &model.Application{
+				Model:       gorm.Model{ID: 10},
+				AppID:       "my-app",
+				RedirectURL: "https://my-app.com/callback",
+				IsActive:    true,
+			}
+			svc = NewBrokerService(
+				identityRepo,
+				userRepo,
+				roleRepo,
+				uarRepo,
+				appRepo,
+				ruleService,
+				newServiceTestJWTManager(t),
+				registry,
+				stateSecret,
+			)
+			rawState, err := broker.GenerateRelayState(broker.RelayState{
+				ClientID:    "my-app",
+				RedirectURI: "https://my-app.com/callback",
+			}, stateSecret)
+			if err != nil {
+				t.Fatalf("failed to generate relay state: %v", err)
+			}
+
+			_, err = svc.ProcessCallback(context.Background(), "google", "valid-code", rawState)
+			if err == nil || !strings.Contains(err.Error(), tc.expectedError) {
+				t.Fatalf("expected %q error, got %v", tc.expectedError, err)
+			}
+			if !identity.LastLoginAt.Equal(oldLastLogin) {
+				t.Fatalf("expected last login to remain %s, got %s", oldLastLogin, identity.LastLoginAt)
+			}
+			if len(userRepo.updatedAvatars) != 0 {
+				t.Fatalf("expected no avatar updates, got %#v", userRepo.updatedAvatars)
+			}
+		})
+	}
+}
+
+func boolPointer(value bool) *bool {
+	return &value
+}
+
 func TestBrokerService_ProcessCallback_TamperedStateRejected(t *testing.T) {
 	svc, _, _, _, registry, _ := setupBrokerTest(t)
 	registry.Register(&mockBrokerProvider{name: "google"})
@@ -383,10 +598,10 @@ type mockTxRepoForBroker struct {
 	uarRepo   repo.UserApplicationRoleRepository
 }
 
-func (m *mockTxRepoForBroker) Users() repo.UserRepository               { return m.userRepo }
-func (m *mockTxRepoForBroker) Identities() repo.UserIdentityRepository   { return m.identRepo }
-func (m *mockTxRepoForBroker) Roles() repo.RoleRepository               { return m.roleRepo }
-func (m *mockTxRepoForBroker) UAR() repo.UserApplicationRoleRepository   { return m.uarRepo }
+func (m *mockTxRepoForBroker) Users() repo.UserRepository              { return m.userRepo }
+func (m *mockTxRepoForBroker) Identities() repo.UserIdentityRepository { return m.identRepo }
+func (m *mockTxRepoForBroker) Roles() repo.RoleRepository              { return m.roleRepo }
+func (m *mockTxRepoForBroker) UAR() repo.UserApplicationRoleRepository { return m.uarRepo }
 
 type mockTxManagerForBroker struct {
 	txRepo repo.TxRepository

@@ -5,14 +5,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
-	"time"
+	"gorm.io/gorm"
 	"peak-auth/internal/api/request"
 	"peak-auth/internal/api/response"
 	"peak-auth/internal/store/model"
 	"peak-auth/internal/store/repo"
 	"peak-auth/internal/util"
-	"gorm.io/gorm"
+	"strings"
+	"time"
 )
 
 // --- Mocks para pruebas de Service ---
@@ -177,6 +177,7 @@ type mockUserRepo struct {
 	usersByID            map[uint]*model.User
 	err                  error
 	updatedColumns       map[string]interface{}
+	updatedAvatars       map[uint]string
 	verifyEmailByTokenFn func(tokenHash []byte) (uint, uint, error)
 }
 
@@ -251,6 +252,10 @@ func (m *mockUserRepo) UpdateColumn(column string, value interface{}, id uint) e
 }
 func (m *mockUserRepo) LockUserForUpdate(userID uint) error { return nil }
 func (m *mockUserRepo) UpdateAvatar(userID uint, avatarURL string) error {
+	if m.updatedAvatars == nil {
+		m.updatedAvatars = make(map[uint]string)
+	}
+	m.updatedAvatars[userID] = avatarURL
 	if m.user.ID == userID {
 		m.user.Profile.AvatarURL = avatarURL
 	}
@@ -271,15 +276,18 @@ func (m *mockUserRepo) UpdateProfile(userID uint, firstName, lastName string, bi
 type mockUARRepo struct {
 	roles                map[uint][]string
 	hasAdminRoleInAnyApp *bool
+	belongsToApp         *bool
 	updatedUserID        uint
 	updatedAppID         uint
 	updatedAccessStarts  *time.Time
 	updatedAccessExpires *time.Time
 }
 
-func (m *mockUARRepo) AssignRole(userID, appID, roleID uint, accessTime ...*time.Time) error { return nil }
-func (m *mockUARRepo) RevokeRole(userID, appID, roleID uint) error                            { return nil }
-func (m *mockUARRepo) RevokeAccess(userID, appID uint) error                                  { return nil }
+func (m *mockUARRepo) AssignRole(userID, appID, roleID uint, accessTime ...*time.Time) error {
+	return nil
+}
+func (m *mockUARRepo) RevokeRole(userID, appID, roleID uint) error { return nil }
+func (m *mockUARRepo) RevokeAccess(userID, appID uint) error       { return nil }
 func (m *mockUARRepo) UpdateAccessTime(userID, appID uint, startsAt, expiresAt *time.Time) error {
 	m.updatedUserID = userID
 	m.updatedAppID = appID
@@ -306,8 +314,13 @@ func (m *mockUARRepo) GetUsersWithRolesByApp(appID uint) ([]response.UserAppRow,
 func (m *mockUARRepo) GetUsersWithRolesByAppPaginated(appID uint, page, limit int) ([]response.UserAppRow, int64, error) {
 	return nil, 0, nil
 }
-func (m *mockUARRepo) BelongsToApp(userID, appID uint) (bool, error) { return true, nil }
-func (m *mockUARRepo) IsAppAdmin(userID, appID uint) (bool, error)   { return true, nil }
+func (m *mockUARRepo) BelongsToApp(userID, appID uint) (bool, error) {
+	if m.belongsToApp != nil {
+		return *m.belongsToApp, nil
+	}
+	return true, nil
+}
+func (m *mockUARRepo) IsAppAdmin(userID, appID uint) (bool, error) { return true, nil }
 func (m *mockUARRepo) HasAdminRoleInAnyApp(userID uint) (bool, error) {
 	if m.hasAdminRoleInAnyApp != nil {
 		return *m.hasAdminRoleInAnyApp, nil
@@ -590,7 +603,6 @@ func (m *mockRuleServiceForReset) ValidateLogin(appID, userID uint) error {
 	return nil
 }
 
-
 type mockRuleServiceForMfa struct {
 	ApplicationRuleService
 	rules []model.ApplicationRules
@@ -604,7 +616,6 @@ func (m *mockRuleServiceForMfa) FindRulesByAppID(appID uint) ([]model.Applicatio
 	return m.rules, nil
 }
 
-
 type mockSetupRepo struct {
 	firstRun bool
 	err      error
@@ -613,7 +624,6 @@ type mockSetupRepo struct {
 func (m *mockSetupRepo) IsFirstRun() (bool, error) {
 	return m.firstRun, m.err
 }
-
 
 type mockMfaAttemptRepo struct {
 	consumed map[string]bool
@@ -734,6 +744,3 @@ func (m *mockRoleRepo) Delete(roleID uint) error {
 	}
 	return errors.New("rol no encontrado")
 }
-
-
-
