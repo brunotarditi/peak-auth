@@ -129,7 +129,7 @@ func (s *brokerService) ProcessCallback(ctx context.Context, provider string, co
 	relay, err := broker.ValidateRelayState(rawState, s.stateSecret, 10*time.Minute)
 	if err != nil {
 		if errors.Is(err, broker.ErrExpiredState) {
-			return nil, errors.New("la sesión de autenticación social ha expirado; por favor intente nuevamente")
+			return nil, errors.New("La sesión expiró. Intentá iniciar sesión nuevamente.")
 		}
 		return nil, errors.New("el estado de autorización es inválido o fue alterado")
 	}
@@ -185,7 +185,7 @@ func (s *brokerService) ProcessCallback(ctx context.Context, provider string, co
 	}
 
 	if !user.IsActive {
-		return nil, errors.New("tu cuenta de usuario se encuentra desactivada")
+		return nil, errors.New("Tu cuenta está desactivada. Contactá con el administrador.")
 	}
 
 	// 2. Verificar MFA
@@ -269,7 +269,7 @@ func (s *brokerService) resolveOrCreateUser(profile *broker.BrokerProfile, app *
 		}
 
 		if !user.IsActive {
-			return nil, errors.New("tu cuenta de usuario se encuentra desactivada")
+			return nil, errors.New("Tu cuenta está desactivada. Contactá con el administrador.")
 		}
 
 		if err := s.ensureUserInApp(user.ID, app); err != nil {
@@ -294,7 +294,7 @@ func (s *brokerService) resolveOrCreateUser(profile *broker.BrokerProfile, app *
 	if err == nil {
 		// B.1. Vincular la nueva identidad al usuario existente (Account Linking)
 		if !existingUser.IsActive {
-			return nil, errors.New("tu cuenta de usuario se encuentra desactivada")
+			return nil, errors.New("Tu cuenta está desactivada. Contactá con el administrador.")
 		}
 
 		if err := s.ensureUserInApp(existingUser.ID, app); err != nil {
@@ -337,7 +337,7 @@ func (s *brokerService) resolveOrCreateUser(profile *broker.BrokerProfile, app *
 				regPol, perr := util.ParseRegistrationPolicy(r.Value)
 				if perr == nil {
 					if regPol.Mode != "public" {
-						return nil, errors.New("el registro público está deshabilitado para esta aplicación; consulte con el administrador")
+						return nil, errors.New("No tenés una cuenta en esta aplicación. Contactá con el administrador.")
 					}
 					if regPol.DefaultRole != "" && !strings.EqualFold(regPol.DefaultRole, "ROOT") && !strings.EqualFold(regPol.DefaultRole, "OWNER") {
 						defaultRole = regPol.DefaultRole
@@ -454,7 +454,7 @@ func (s *brokerService) ensureUserInApp(userID uint, app *model.Application) err
 				regPol, perr := util.ParseRegistrationPolicy(r.Value)
 				if perr == nil {
 					if regPol.Mode != "public" {
-						return errors.New("el acceso para nuevos usuarios está restringido para esta aplicación")
+						return errors.New("No tenés acceso a esta aplicación. Contactá con el administrador.")
 					}
 					if regPol.DefaultRole != "" && !strings.EqualFold(regPol.DefaultRole, "ROOT") && !strings.EqualFold(regPol.DefaultRole, "OWNER") {
 						defaultRole = regPol.DefaultRole
