@@ -5,7 +5,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Configuración de Seguridad - Peak Auth</title>
+    <title>Configuración de seguridad - Peak Auth</title>
     <link rel="icon" type="image/png" href="{{ asset "/static/img/favicon.png" }}">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/main.css">
@@ -27,23 +27,23 @@
                 <img src="/static/img/logo.svg" alt="Peak Auth" class="oauth-style-51">
             </div>
             <h1 class="oauth-style-39">Acceso restringido</h1>
-            <p class="oauth-style-40">Por política de seguridad, debes configurar el Segundo Factor (MFA) obligatoriamente antes de continuar.</p>
+            <p class="oauth-style-40">Por política de seguridad, debes configurar el segundo factor (MFA) obligatoriamente antes de continuar.</p>
         </div>
 
         <div class="glass-panel oauth-style-41">
             <div id="totp-setup-container" class="oauth-style-52">
                 <h2 class="oauth-style-53">1. App de autenticación</h2>
-                <p class="oauth-style-54">Escanea el código QR con Google Authenticator o Authy.</p>
+                <p class="oauth-style-54">Escanea el código QR con Google Authenticator o Authy. Desde el celular, toca el QR para abrir la app.</p>
                 <div id="qr-code-box" class="oauth-style-55">
                     <div class="oauth-style-35">Cargando QR...</div>
                 </div>
                 
                 <input type="text" id="totp-code" name="code" required
                     class="peak-input oauth-style-56"
-                    placeholder="••••••" autocomplete="off" maxlength="6"
+                    placeholder="••••••" autocomplete="one-time-code" maxlength="6"
                     aria-label="Código de verificación TOTP de 6 dígitos" inputmode="numeric" pattern="[0-9]*">
 
-                <button type="button" data-action="verify-totp" class="peak-btn peak-btn-primary peak-btn-block oauth-mfa-submit">
+                <button type="button" id="totp-btn" data-action="verify-totp" disabled class="peak-btn peak-btn-primary peak-btn-block oauth-mfa-submit">
                     <span>Verificar y continuar</span>
                 </button>
             </div>
@@ -91,6 +91,7 @@
         <input type="hidden" name="state" value="{{ .State }}">
     </form>
 
+    <script src="{{ js "totp.js" }}"></script>
     <script src="{{ js "oauth_login_mfa_setup.js" }}"></script>
 </body>
 </html>

@@ -1,4 +1,18 @@
 document.addEventListener('DOMContentLoaded', () => {
+    const mfaForm = document.getElementById('adminMfaForm');
+    const codeInput = document.getElementById('totp-code');
+    const submitBtn = document.getElementById('totp-btn');
+    if (mfaForm && codeInput && submitBtn && window.PeakTotp) {
+        PeakTotp.bindCodeInput({
+            input: codeInput,
+            button: submitBtn,
+            allowRecovery: true,
+            onSubmit: async () => {
+                mfaForm.submit();
+            }
+        });
+    }
+
     const btnWebAuthn = document.getElementById('btn-webauthn');
     if (btnWebAuthn) {
         btnWebAuthn.addEventListener('click', async () => {
@@ -72,7 +86,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
                 
                 btnWebAuthn.disabled = false;
-                btnWebAuthn.innerHTML = '<span>Llave de Seguridad (Passkey)</span>';
+                btnWebAuthn.innerHTML = '<span>Llave de seguridad (Passkey)</span>';
             }
         });
     }

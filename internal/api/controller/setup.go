@@ -223,6 +223,7 @@ func (ctrl *SetupController) ShowSetupMFA(c *gin.Context) {
 	c.HTML(http.StatusOK, "setup_mfa.html", gin.H{
 		"QRCode":    totpResp.QRCode,
 		"Secret":    totpResp.Secret,
+		"OTPAuth":   totpResp.OTPAuth,
 		"CSRFToken": csrf,
 	})
 }

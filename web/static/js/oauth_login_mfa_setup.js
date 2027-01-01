@@ -3,6 +3,12 @@
         let generatedCodes = [];
 
         document.addEventListener('DOMContentLoaded', async () => {
+            PeakTotp.bindCodeInput({
+                input: document.getElementById('totp-code'),
+                button: document.getElementById('totp-btn'),
+                onSubmit: verifyTotp
+            });
+
             const box = document.getElementById('qr-code-box');
             try {
                 const res = await fetch('/api/v1/login/mfa/totp/setup', { 
@@ -11,12 +17,10 @@
                 });
                 if (!res.ok) throw new Error('No se pudo cargar el QR');
                 const data = await res.json();
-                
-                const img = document.createElement('img');
-                img.src = data.qr_code;
-                img.alt = 'QR Code';
-                img.className = 'oauth-qr-image';
-                box.replaceChildren(img);
+
+                if (!PeakTotp.renderSetup(box, data, { imageClass: 'oauth-qr-image' })) {
+                    throw new Error('QR inválido');
+                }
             } catch (err) {
                 console.error(err);
                 const p = document.createElement('p');
@@ -26,30 +30,26 @@
             }
         });
 
-        async function verifyTotp() {
-            const code = document.getElementById('totp-code').value;
-            if (!code || code.length !== 6) {
-                peakAlert('Error', 'Ingresa el código de 6 dígitos', 'error');
-                return;
-            }
-
+        // Lanza un Error si el código es inválido: PeakTotp muestra el mensaje y devuelve el foco al input
+        async function verifyTotp(code) {
+            let res;
             try {
-                const res = await fetch('/oauth/login/mfa/setup/verify', {
+                res = await fetch('/oauth/login/mfa/setup/verify', {
                     method: 'POST',
                     headers: { 
                         'Content-Type': 'application/json'
                     },
                     body: JSON.stringify({ code: code })
                 });
-
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.error || 'Código incorrecto');
-
-                generatedCodes = data.recovery_codes || [];
-                showRecoveryCodes(generatedCodes);
             } catch (err) {
-                peakAlert('Error', err.message, 'error');
+                throw new Error('Error de conexión con el servidor');
             }
+
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Código incorrecto');
+
+            generatedCodes = data.recovery_codes || [];
+            showRecoveryCodes(generatedCodes);
         }
 
         async function registerWebAuthn() {
@@ -145,7 +145,6 @@
 
         document.addEventListener('click', (event) => {
             const action = event.target.closest('[data-action]')?.dataset.action;
-            if (action === 'verify-totp') verifyTotp();
             if (action === 'register-webauthn') registerWebAuthn();
             if (action === 'download-recovery-codes') downloadRecoveryCodes();
             if (action === 'continue-oauth') continueOAuth();

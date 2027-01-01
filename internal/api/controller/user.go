@@ -37,7 +37,7 @@ func (c *UserController) GetResetPassword(ctx *gin.Context) {
 	}
 
 	if token == "" {
-		c.renderError(ctx, http.StatusBadRequest, "Token Requerido", "El token de restablecimiento es requerido.")
+		c.renderError(ctx, http.StatusBadRequest, "Token requerido", "El token de restablecimiento es requerido.")
 		return
 	}
 
@@ -51,10 +51,66 @@ func (c *UserController) GetResetPassword(ctx *gin.Context) {
 	csrf, _ := ctx.Get("csrf_token")
 	isExpired := ctx.Query("required") == "true" || ctx.Query("expired") == "true"
 	ctx.HTML(200, "reset_password.html", gin.H{
-		"token":     token,
-		"CSRFToken": csrf,
-		"IsExpired": isExpired,
+		"token":          token,
+		"CSRFToken":      csrf,
+		"IsExpired":      isExpired,
+		"PasswordPolicy": c.resolveResetPasswordPolicy(strings.TrimSpace(ctx.Query("client_id"))),
 	})
+}
+
+// resolveResetPasswordPolicy determina la PWD_POLICY que se mostrará como checklist en /reset-password.
+//   - Si viene client_id y la app existe: se usa su PWD_POLICY o, si no tiene, la política base de util
+//     (mismo criterio que aplica UserService.ResetPassword al validar).
+//   - Si no viene client_id o la app no existe: se usa la PWD_POLICY de la app raíz peak-auth y,
+//     en su defecto, la política base de util.
+//
+// Nunca falla: ante cualquier error retorna la política base para no bloquear el formulario.
+func (c *UserController) resolveResetPasswordPolicy(clientID string) util.PasswordPolicy {
+	defaults := util.DefaultPasswordPolicy()
+	if c.AppService == nil || c.RuleService == nil {
+		return defaults
+	}
+
+	if clientID != "" && clientID != util.AppIdPeakAuth {
+		if app, err := c.AppService.GetAppDetails(clientID); err == nil && app.ID != 0 {
+			if p, ok := c.findPasswordPolicy(app.ID); ok {
+				return p
+			}
+			return defaults
+		}
+	}
+
+	if root, err := c.AppService.GetAppDetails(util.AppIdPeakAuth); err == nil && root.ID != 0 {
+		if p, ok := c.findPasswordPolicy(root.ID); ok {
+			return p
+		}
+	}
+	return defaults
+}
+
+// findPasswordPolicy busca y decodifica la regla PWD_POLICY de una aplicación.
+func (c *UserController) findPasswordPolicy(appID uint) (util.PasswordPolicy, bool) {
+	rules, err := c.RuleService.FindRulesByAppID(appID)
+	if err != nil {
+		return util.PasswordPolicy{}, false
+	}
+	for _, r := range rules {
+		if r.Code != util.PWD_POLICY {
+			continue
+		}
+		p, err := util.ParsePasswordPolicy(r.Value)
+		if err != nil {
+			return util.PasswordPolicy{}, false
+		}
+		if p.MinLength > util.BcryptMaxPasswordBytes {
+			p.MinLength = util.BcryptMaxPasswordBytes
+		}
+		if p.MinLength < 0 {
+			p.MinLength = 0
+		}
+		return *p, true
+	}
+	return util.PasswordPolicy{}, false
 }
 
 // PostResetPassword procesa el cambio de contraseña
