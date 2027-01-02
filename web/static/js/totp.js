@@ -4,7 +4,7 @@
  *  - renderSetup(box, data): renderiza el QR (clickeable con otpauth://), el botón
  *    "Abrir en app de autenticación" y la clave manual con botón "Copiar clave".
  *  - bindCodeInput(options): sanitiza el input de 6 dígitos, habilita/deshabilita el
- *    botón, envía con Enter, auto-envía al completar el 6.º dígito y evita envíos duplicados.
+ *    botón al completar los 6 dígitos, envía con Enter o clic y evita envíos duplicados.
  *
  * Sin dependencias ni HTML inline: todo el DOM se construye con createElement para
  * respetar la CSP (script-src sin 'unsafe-inline').
@@ -230,7 +230,6 @@
             normalize();
             if (!input.value) clearError();
             updateButton();
-            if (CODE_REGEX.test(input.value)) submit();
         });
 
         input.addEventListener('paste', (event) => {
