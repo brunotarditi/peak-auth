@@ -24,9 +24,30 @@ type RegistrationPolicy struct {
 type PasswordPolicy struct {
 	MinLength        int  `json:"min_length"`
 	RequireUppercase bool `json:"require_uppercase"`
+	RequireLowercase bool `json:"require_lowercase,omitempty"` // Opt-in: las reglas existentes no lo definen
 	RequireNumbers   bool `json:"require_numbers"`
 	RequireSymbols   bool `json:"require_symbols"`
 	ExpirationDays   int  `json:"expiration_days"`
+}
+
+// DefaultPasswordPolicy retorna la política base aplicada cuando no existe una regla PWD_POLICY.
+// Debe mantenerse sincronizada con ValidateMinimumPasswordPolicy.
+func DefaultPasswordPolicy() PasswordPolicy {
+	return PasswordPolicy{
+		MinLength:        8,
+		RequireUppercase: true,
+		RequireNumbers:   true,
+		RequireSymbols:   true,
+	}
+}
+
+// ParsePasswordPolicy decodifica el valor JSON de una regla PWD_POLICY.
+func ParsePasswordPolicy(raw []byte) (*PasswordPolicy, error) {
+	var r PasswordPolicy
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return nil, fmt.Errorf("invalid %s rule: %w", PWD_POLICY, err)
+	}
+	return &r, nil
 }
 
 type SessionPolicy struct {
@@ -104,6 +125,9 @@ func ValidatePasswordPolicy(raw []byte, password string) error {
 	}
 	if r.RequireUppercase && !reUpper.MatchString(password) {
 		return fmt.Errorf("la contraseña debe contener al menos una letra mayúscula")
+	}
+	if r.RequireLowercase && !reLower.MatchString(password) {
+		return fmt.Errorf("la contraseña debe contener al menos una letra minúscula")
 	}
 	if r.RequireNumbers && !reNumber.MatchString(password) {
 		return fmt.Errorf("la contraseña debe contener al menos un dígito")

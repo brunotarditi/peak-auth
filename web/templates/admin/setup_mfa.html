@@ -36,19 +36,15 @@
                 <div class="mfa-heading">
                     <h2>Vinculá tu aplicación autenticadora</h2>
                     <p class="mfa-recovery-copy">Escanea el código QR con Google Authenticator, Authy o tu gestor de
-                        contraseñas preferido.</p>
+                        contraseñas preferido. Desde el celular, toca el QR para abrir la app.</p>
                 </div>
 
-                <div class="mfa-qr">
+                <div id="setupMfaQrBox" class="mfa-qr"
+                    data-qr-code="{{ safe_url .QRCode }}"
+                    data-secret="{{ .Secret }}"
+                    data-otpauth="{{ safe_url .OTPAuth }}">
                     <div class="mfa-qr-frame">
                         <img src="{{ safe_url .QRCode }}" alt="Código QR TOTP">
-                    </div>
-                </div>
-
-                <div class="setup-brand">
-                    <span class="mfa-secret-label">¿No puedes escanear el código? Ingresa esta clave secreta:</span>
-                    <div>
-                        <code>{{ .Secret }}</code>
                     </div>
                 </div>
 
@@ -59,11 +55,12 @@
                     <div class="form-group">
                         <label for="totpCodeInput" class="auth-label mfa-code-label">Código de 6 dígitos</label>
                         <input type="text" id="totpCodeInput" name="code" required maxlength="6" inputmode="numeric"
-                            placeholder="123456" class="peak-input mfa-code-input" autocomplete="one-time-code">
+                            pattern="[0-9]*" placeholder="••••••" class="peak-input mfa-code-input"
+                            autocomplete="one-time-code" autofocus>
                     </div>
 
                     <div class="auth-submit-wrapper">
-                        <button type="submit" id="btnSubmitMfa"
+                        <button type="submit" id="btnSubmitMfa" disabled
                             class="peak-btn peak-btn-primary peak-btn-block auth-form-button-plain">
                             <span>Verificar y finalizar instalación</span>
                             {{template "icon-check"}}
@@ -113,6 +110,7 @@
         </div>
     </div>
 
+    <script src="{{ js "totp.js" }}"></script>
     <script src="{{ js "setup_mfa.js" }}"></script>
 </body>
 

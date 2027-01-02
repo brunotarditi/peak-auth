@@ -16,26 +16,26 @@
     <fieldset id="fs_cors" disabled class="phase8-style-103">
         <div class="phase8-style-104">
             <!-- Orígenes web permitidos -->
-            <div class="phase8-style-105" style="align-items: flex-start;">
-                <div class="phase8-style-106">
+            <div class="phase8-style-105 cors-origins-row">
+                <div class="phase8-style-106 cors-origins-info">
                     <span class="phase8-style-107">Orígenes web permitidos</span>
                     <span class="phase8-style-108">URLs autorizadas desde el navegador (ej: <code>http://localhost:4200, http://localhost:3000</code>). Separa múltiples orígenes con comas o saltos de línea.</span>
                 </div>
-                <div class="phase8-style-109" style="flex: 1; max-width: 440px; display: flex; flex-direction: column; gap: 0.625rem; align-items: flex-start;">
+                <div class="phase8-style-109 cors-origins-control">
                     {{ $isWildcard := false }}
                     {{ if .CorsPolicy }}
                         {{ range .CorsPolicy.AllowedOrigins }}
                             {{ if eq . "*" }}{{ $isWildcard = true }}{{ end }}
                         {{ end }}
                     {{ end }}
-                    <label class="peak-checkbox-label" style="display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; font-weight: 600; color: var(--text-main); cursor: pointer;">
+                    <label class="peak-checkbox-label cors-allow-all-label">
                         <input type="checkbox" id="cors_allow_all" data-policy="cors" {{ if $isWildcard }}checked{{ end }} class="peak-checkbox">
                         <span>Permitir cualquier origen (<code>*</code> para desarrollo local)</span>
                     </label>
                     <textarea id="cors_allowed_origins" data-policy="cors" rows="3"
                         placeholder="http://localhost:3000, http://localhost:4200"
                         {{ if $isWildcard }}disabled{{ end }}
-                        class="peak-input peak-textarea" style="width: 100%; box-sizing: border-box; font-family: monospace; font-size: 0.8125rem;">{{ if and .CorsPolicy (not $isWildcard) }}{{ range $i, $origin := .CorsPolicy.AllowedOrigins }}{{ if $i }}, {{ end }}{{ $origin }}{{ end }}{{ end }}</textarea>
+                        class="peak-input peak-textarea cors-origins-textarea">{{ if and .CorsPolicy (not $isWildcard) }}{{ range $i, $origin := .CorsPolicy.AllowedOrigins }}{{ if $i }}, {{ end }}{{ $origin }}{{ end }}{{ end }}</textarea>
                 </div>
             </div>
 
@@ -72,7 +72,7 @@
             <!-- Caché preflight (Max Age) -->
             <div class="phase8-style-105">
                 <div class="phase8-style-106">
-                    <span class="phase8-style-107">Caché de preflight (Max Age)</span>
+                    <span class="phase8-style-107">Caché de preflight (max age)</span>
                     <span class="phase8-style-108">Tiempo durante el cual el navegador almacena en caché la respuesta OPTIONS previa.</span>
                 </div>
                 <div class="phase8-style-109">

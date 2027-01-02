@@ -14,7 +14,7 @@
 
     <!-- Header -->
     <div class="audit-header">
-        <h2 class="audit-title">Registro de Auditoría</h2>
+        <h2 class="audit-title">Registro de auditoría</h2>
         <p class="audit-subtitle">Historial cronológico de cambios, modificaciones de reglas y asignaciones en <strong>{{ .App.Name }}</strong>.</p>
     </div>
 
@@ -22,12 +22,12 @@
     <div class="peak-card audit-filters-card">
         <form method="GET" action="/admin/apps/{{ .App.AppID }}/audit" class="audit-filters-form">
             <div class="audit-filter-field audit-filter-field-table">
-                <label class="form-label" for="filter-table">Recurso / Tabla</label>
+                <label class="form-label" for="filter-table">Recurso / tabla</label>
                 <select id="filter-table" name="table" class="peak-input">
                     <option value="">Todos los recursos</option>
-                    <option value="applications" {{ if eq .Filter.TableName "applications" }}selected{{ end }}>Configuración de App</option>
-                    <option value="application_rules" {{ if eq .Filter.TableName "application_rules" }}selected{{ end }}>Reglas de Acceso</option>
-                    <option value="roles" {{ if eq .Filter.TableName "roles" }}selected{{ end }}>Roles de Aplicación</option>
+                    <option value="applications" {{ if eq .Filter.TableName "applications" }}selected{{ end }}>Configuración de app</option>
+                    <option value="application_rules" {{ if eq .Filter.TableName "application_rules" }}selected{{ end }}>Reglas de acceso</option>
+                    <option value="roles" {{ if eq .Filter.TableName "roles" }}selected{{ end }}>Roles de aplicación</option>
                     <option value="user_application_roles" {{ if eq .Filter.TableName "user_application_roles" }}selected{{ end }}>Usuarios y Roles</option>
                 </select>
             </div>

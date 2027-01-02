@@ -5,7 +5,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Verificación de Seguridad{{ if .AppName }} - {{ .AppName }}{{ else }} - Peak Auth{{ end }}</title>
+    <title>Verificación de seguridad{{ if .AppName }} - {{ .AppName }}{{ else }} - Peak Auth{{ end }}</title>
     <link rel="icon" type="image/png" href="{{ if .FaviconURL }}{{ .FaviconURL }}{{ else }}{{ asset "/static/img/favicon.png" }}{{ end }}">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/main.css">
@@ -44,13 +44,13 @@
 
         <div class="glass-panel oauth-style-41">
             <div id="totp-container">
-                <h2 class="oauth-style-42">Ingresa el código de tu Authenticator</h2>
+                <h2 class="oauth-style-42">Ingresa el código de tu app de autenticación</h2>
                 <input type="text" id="totp-code"
                     class="peak-input oauth-style-43"
                     placeholder="••••••" maxlength="6" autocomplete="one-time-code" autofocus
                     aria-label="Código de verificación TOTP de 6 dígitos" inputmode="numeric" pattern="[0-9]*">
 
-                <button type="button" data-action="verify-totp" id="totp-btn" class="peak-btn peak-btn-primary peak-btn-block oauth-mfa-submit">
+                <button type="button" data-action="verify-totp" id="totp-btn" disabled class="peak-btn peak-btn-primary peak-btn-block oauth-mfa-submit">
                     <span>Verificar código</span>
                 </button>
             </div>
@@ -79,6 +79,7 @@
         <input type="hidden" name="state" value="{{ .State }}">
     </form>
 
+    <script src="{{ js "totp.js" }}"></script>
     <script src="{{ js "oauth_login_mfa.js" }}"></script>
 </body>
 </html>

@@ -326,6 +326,28 @@ func TestGetResetPassword_FallbackToQuery(t *testing.T) {
 	}
 }
 
+func TestGetResetPassword_PassesDefaultPasswordPolicy(t *testing.T) {
+	ctrl := &UserController{}
+	r := gin.New()
+	tmpl := template.Must(template.New("reset_password.html").Parse(
+		`min={{.PasswordPolicy.MinLength}},upper={{.PasswordPolicy.RequireUppercase}},num={{.PasswordPolicy.RequireNumbers}},sym={{.PasswordPolicy.RequireSymbols}}`,
+	))
+	r.SetHTMLTemplate(tmpl)
+	r.GET("/reset-password", ctrl.GetResetPassword)
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodGet, "/reset-password?token=tok-123", nil)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("Esperaba 200 OK, obtuvo %d: %s", w.Code, w.Body.String())
+	}
+	expected := "min=8,upper=true,num=true,sym=true"
+	if w.Body.String() != expected {
+		t.Fatalf("PasswordPolicy renderizado = %q, esperaba %q", w.Body.String(), expected)
+	}
+}
+
 func TestUserController_ListAndDeleteWebAuthnKeys(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

@@ -1,29 +1,33 @@
 
         const clientID = document.body.dataset.clientId;
 
-        async function verifyTotp() {
-            const code = document.getElementById('totp-code').value;
-            if (!code || code.length !== 6) {
-                peakAlert('Error', 'Ingresa el código de 6 dígitos', 'error');
-                return;
-            }
+        document.addEventListener('DOMContentLoaded', () => {
+            PeakTotp.bindCodeInput({
+                input: document.getElementById('totp-code'),
+                button: document.getElementById('totp-btn'),
+                onSubmit: verifyTotp
+            });
+        });
 
+        // Lanza un Error si el código es inválido: PeakTotp muestra el mensaje y devuelve el foco al input
+        async function verifyTotp(code) {
+            let res;
             try {
-                const res = await fetch('/oauth/login/mfa/totp', {
+                res = await fetch('/oauth/login/mfa/totp', {
                     method: 'POST',
                     headers: { 
                         'Content-Type': 'application/json'
                     },
                     body: JSON.stringify({ code: code })
                 });
-
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.error || 'Código incorrecto');
-
-                document.getElementById('redirect-form').submit();
             } catch (err) {
-                peakAlert('Error', err.message, 'error');
+                throw new Error('Error de conexión con el servidor');
             }
+
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Código incorrecto');
+
+            document.getElementById('redirect-form').submit();
         }
 
         async function loginWebAuthn() {
@@ -93,7 +97,6 @@
 
         document.addEventListener('click', (event) => {
             const action = event.target.closest('[data-action]')?.dataset.action;
-            if (action === 'verify-totp') verifyTotp();
             if (action === 'login-webauthn') loginWebAuthn();
         });
     
